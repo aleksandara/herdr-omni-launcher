@@ -14,10 +14,10 @@ use std::path::PathBuf;
 pub enum TabId {
     All,
     Commands,
+    Agents,
     Files,
     Search,
     History,
-    Agents,
     Git,
     Hosts,
 }
@@ -26,10 +26,10 @@ impl TabId {
     pub const ALL: [TabId; 8] = [
         TabId::All,
         TabId::Commands,
+        TabId::Agents,
         TabId::Files,
         TabId::Search,
         TabId::History,
-        TabId::Agents,
         TabId::Git,
         TabId::Hosts,
     ];
@@ -39,10 +39,10 @@ impl TabId {
         match self {
             TabId::All => "All",
             TabId::Commands => "Commands",
+            TabId::Agents => "Agents",
             TabId::Files => "Files",
             TabId::Search => "Search",
             TabId::History => "History",
-            TabId::Agents => "Agents",
             TabId::Git => "Git",
             TabId::Hosts => "Hosts",
         }
@@ -53,10 +53,10 @@ impl TabId {
         match self {
             TabId::All => "✦",
             TabId::Commands => "⌘",
+            TabId::Agents => "🤖",
             TabId::Files => "📄",
             TabId::Search => "🔎",
             TabId::History => "🕘",
-            TabId::Agents => "🤖",
             TabId::Git => "🌿",
             TabId::Hosts => "🌐",
         }
@@ -66,11 +66,11 @@ impl TabId {
     pub const fn next(self) -> Self {
         match self {
             TabId::All => TabId::Commands,
-            TabId::Commands => TabId::Files,
+            TabId::Commands => TabId::Agents,
+            TabId::Agents => TabId::Files,
             TabId::Files => TabId::Search,
             TabId::Search => TabId::History,
-            TabId::History => TabId::Agents,
-            TabId::Agents => TabId::Git,
+            TabId::History => TabId::Git,
             TabId::Git => TabId::Hosts,
             TabId::Hosts => TabId::All,
         }
@@ -81,11 +81,11 @@ impl TabId {
         match self {
             TabId::All => TabId::Hosts,
             TabId::Commands => TabId::All,
-            TabId::Files => TabId::Commands,
+            TabId::Agents => TabId::Commands,
+            TabId::Files => TabId::Agents,
             TabId::Search => TabId::Files,
             TabId::History => TabId::Search,
-            TabId::Agents => TabId::History,
-            TabId::Git => TabId::Agents,
+            TabId::Git => TabId::History,
             TabId::Hosts => TabId::Git,
         }
     }

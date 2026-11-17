@@ -509,7 +509,33 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
         0
     };
 
-    let para = Paragraph::new(state.preview.lines.clone())
+    let lines: Vec<Line<'static>> = if let Some(hl_idx) = state.preview.highlight_line {
+        state
+            .preview
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if i == hl_idx {
+                    let mut styled = line.clone();
+                    styled.style = Style::default()
+                        .bg(t.surface0)
+                        .fg(t.text)
+                        .add_modifier(Modifier::BOLD);
+                    for s in &mut styled.spans {
+                        s.style = s.style.bg(t.surface0).fg(t.text);
+                    }
+                    styled
+                } else {
+                    line.clone()
+                }
+            })
+            .collect()
+    } else {
+        state.preview.lines.clone()
+    };
+
+    let para = Paragraph::new(lines)
         .block(block)
         .style(Style::default().fg(t.text).bg(t.panel_bg))
         .scroll((scroll_y, 0))
@@ -626,7 +652,10 @@ fn render_actions_modal(
                     if sel { "▌ " } else { "  " },
                     Style::default().bg(bg).fg(t.accent),
                 ),
-                Span::styled(format!("{} ", act.icon), Style::default().bg(bg)),
+                Span::styled(
+                    format!("{} ", pad_icon_cell(act.icon)),
+                    Style::default().bg(bg).fg(t.accent),
+                ),
                 Span::styled(
                     act.label.as_str(),
                     Style::default().bg(bg).fg(t.text).add_modifier(if sel {
@@ -717,6 +746,16 @@ pub fn compute_scroll_offset(selected: usize, current: usize, height: usize, tot
         offset = selected + 1 - height;
     }
     offset
+}
+
+fn pad_icon_cell(icon: &str) -> String {
+    let ch = icon.chars().next().unwrap_or('•');
+    match ch {
+        '▸' | '▾' | '▶' | '◫' | '⬓' | '▣' | '▤' | '✓' | '✕' | '±' | '✦' | '●' | '○' | '•' => {
+            format!("{ch} ")
+        }
+        _ => ch.to_string(),
+    }
 }
 
 #[cfg(test)]

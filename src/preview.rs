@@ -17,6 +17,7 @@ pub struct PreviewContent {
     pub title: String,
     pub lines: Vec<Line<'static>>,
     pub tail_to_bottom: bool,
+    pub highlight_line: Option<usize>,
 }
 
 /// Generate styled preview content for `item`.
@@ -27,16 +28,22 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             title: display_path.clone(),
             lines: preview_file(path, None),
             tail_to_bottom: false,
+            highlight_line: None,
         },
         ItemPayload::SearchMatch {
             path,
             rel_path,
             line_num,
-        } => PreviewContent {
-            title: format!("{rel_path}:{line_num}"),
-            lines: preview_file(path, Some(*line_num)),
-            tail_to_bottom: false,
-        },
+        } => {
+            let start = line_num.saturating_sub(25).max(1);
+            let highlight_idx = line_num.saturating_sub(start);
+            PreviewContent {
+                title: format!("{rel_path}:{line_num}"),
+                lines: preview_file(path, Some(*line_num)),
+                tail_to_bottom: false,
+                highlight_line: Some(highlight_idx),
+            }
+        }
         ItemPayload::HistoryCmd { command } => PreviewContent {
             title: "Shell History".to_string(),
             lines: command
@@ -44,6 +51,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 .map(|l| Line::from(l.to_string()))
                 .collect(),
             tail_to_bottom: false,
+            highlight_line: None,
         },
         ItemPayload::Host { id, label, target } => PreviewContent {
             title: format!("Host: {label}"),
@@ -56,6 +64,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::from("Enter: attach in new tab"),
             ],
             tail_to_bottom: false,
+            highlight_line: None,
         },
         ItemPayload::Dir { path, display_path }
         | ItemPayload::GitWorktree {
@@ -65,6 +74,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             title: display_path.clone(),
             lines: preview_dir(path),
             tail_to_bottom: false,
+            highlight_line: None,
         },
         ItemPayload::Pane { pane_id, cwd, .. } => {
             let mut lines = match ctx.client.pane_read(pane_id, 80) {
@@ -93,6 +103,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: format!("{} ({pane_id})", item.title),
                 lines,
                 tail_to_bottom: true,
+            highlight_line: None,
             }
         }
         ItemPayload::Workspace { workspace_id, cwd } => {
@@ -109,6 +120,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: item.title.clone(),
                 lines,
                 tail_to_bottom: false,
+            highlight_line: None,
             }
         }
         ItemPayload::Tab {
@@ -127,6 +139,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: item.title.clone(),
                 lines,
                 tail_to_bottom: false,
+            highlight_line: None,
             }
         }
         ItemPayload::Command {
@@ -161,6 +174,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: action_name.clone(),
                 lines,
                 tail_to_bottom: false,
+            highlight_line: None,
             }
         }
         ItemPayload::GitFile {
@@ -189,6 +203,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                     lines
                 },
                 tail_to_bottom: false,
+            highlight_line: None,
             }
         }
         ItemPayload::GitBranch { name, git_root } => {
@@ -207,6 +222,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: format!("Branch: {name}"),
                 lines,
                 tail_to_bottom: false,
+            highlight_line: None,
             }
         }
         ItemPayload::GitCommit {
@@ -217,6 +233,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             title: format!("{hash} · {summary}"),
             lines: run_git_preview(git_root, &["show", "--stat", "--color=always", hash]),
             tail_to_bottom: false,
+            highlight_line: None,
         },
     }
 }
@@ -241,17 +258,13 @@ fn preview_file(path: &Path, highlight_line: Option<usize>) -> Vec<Line<'static>
         }
         None => ":120".to_string(),
     };
-    let mut bat_args = vec![
+    let bat_args = vec![
         "--style=numbers".to_string(),
         "--color=always".to_string(),
         "--paging=never".to_string(),
         "--line-range".to_string(),
         range,
     ];
-    if let Some(ln) = highlight_line {
-        bat_args.push("--highlight-line".to_string());
-        bat_args.push(ln.to_string());
-    }
 
     if let Ok(out) = Command::new("bat")
         .args(&bat_args)

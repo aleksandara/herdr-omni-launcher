@@ -2,7 +2,7 @@ id = "herdr-omni-launcher"
 name = "Omni Launcher"
 version = "0.1.0"
 min_herdr_version = "0.9.0"
-description = "Extensible omni-launcher for Herdr: Commands, Files (with Home & Zoxide), Agents (indented tree), Git, and live previews."
+description = "Extensible omni-launcher for Herdr: Commands, Agents, Files, Search, History, Git, Hosts, and live previews."
 platforms = ["linux", "macos"]
 
 [[build]]
@@ -11,24 +11,10 @@ platforms = ["linux", "macos"]
 
 [[actions]]
 id = "open"
-title = "Omni Launcher: Open"
+title = "Omni Launcher: Open (All)"
 description = "Open the omni-launcher popup (All tab)"
 contexts = ["global", "workspace", "tab", "pane"]
 command = ["./target/release/herdr-omni-launcher", "--open"]
-
-[[actions]]
-id = "open-files"
-title = "Omni Launcher: Files"
-description = "Open the omni-launcher directly on the Files tab"
-contexts = ["global", "workspace", "tab", "pane"]
-command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "files"]
-
-[[actions]]
-id = "open-agents"
-title = "Omni Launcher: Agents"
-description = "Open the omni-launcher directly on the Agents tree tab"
-contexts = ["global", "workspace", "tab", "pane"]
-command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "agents"]
 
 [[actions]]
 id = "open-commands"
@@ -38,11 +24,46 @@ contexts = ["global", "workspace", "tab", "pane"]
 command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "commands"]
 
 [[actions]]
+id = "open-agents"
+title = "Omni Launcher: Agents"
+description = "Open the omni-launcher directly on the Agents tree tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "agents"]
+
+[[actions]]
+id = "open-files"
+title = "Omni Launcher: Files"
+description = "Open the omni-launcher directly on the Files tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "files"]
+
+[[actions]]
+id = "open-search"
+title = "Omni Launcher: Search"
+description = "Open the omni-launcher directly on the Search (rg) tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "search"]
+
+[[actions]]
+id = "open-history"
+title = "Omni Launcher: History"
+description = "Open the omni-launcher directly on the Shell History tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "history"]
+
+[[actions]]
 id = "open-git"
 title = "Omni Launcher: Git"
 description = "Open the omni-launcher directly on the Git tab"
 contexts = ["global", "workspace", "tab", "pane"]
 command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "git"]
+
+[[actions]]
+id = "open-hosts"
+title = "Omni Launcher: Hosts"
+description = "Open the omni-launcher directly on the remote Hosts tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "hosts"]
 
 [[panes]]
 id = "launcher"
@@ -54,13 +75,13 @@ height = "78%"
 command = ["./target/release/herdr-omni-launcher"]
 
 [[panes]]
-id = "files"
-title = "Omni Launcher — Files"
-description = "File & directory picker"
+id = "commands"
+title = "Omni Launcher — Commands"
+description = "Commands & keybindings"
 placement = "popup"
 width = "84%"
 height = "78%"
-command = ["./target/release/herdr-omni-launcher", "--tab", "files"]
+command = ["./target/release/herdr-omni-launcher", "--tab", "commands"]
 
 [[panes]]
 id = "agents"
@@ -72,13 +93,31 @@ height = "78%"
 command = ["./target/release/herdr-omni-launcher", "--tab", "agents"]
 
 [[panes]]
-id = "commands"
-title = "Omni Launcher — Commands"
-description = "Commands & keybindings"
+id = "files"
+title = "Omni Launcher — Files"
+description = "File & directory picker"
 placement = "popup"
 width = "84%"
 height = "78%"
-command = ["./target/release/herdr-omni-launcher", "--tab", "commands"]
+command = ["./target/release/herdr-omni-launcher", "--tab", "files"]
+
+[[panes]]
+id = "search"
+title = "Omni Launcher — Search"
+description = "Full-text code search (rg)"
+placement = "popup"
+width = "84%"
+height = "78%"
+command = ["./target/release/herdr-omni-launcher", "--tab", "search"]
+
+[[panes]]
+id = "history"
+title = "Omni Launcher — History"
+description = "Shell history"
+placement = "popup"
+width = "84%"
+height = "78%"
+command = ["./target/release/herdr-omni-launcher", "--tab", "history"]
 
 [[panes]]
 id = "git"
@@ -88,3 +127,12 @@ placement = "popup"
 width = "84%"
 height = "78%"
 command = ["./target/release/herdr-omni-launcher", "--tab", "git"]
+
+[[panes]]
+id = "hosts"
+title = "Omni Launcher — Hosts"
+description = "Remote SSH machines"
+placement = "popup"
+width = "84%"
+height = "78%"
+command = ["./target/release/herdr-omni-launcher", "--tab", "hosts"]

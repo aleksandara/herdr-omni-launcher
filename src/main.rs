@@ -46,11 +46,14 @@ fn main() -> Result<()> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "herdr".to_string());
         let entrypoint = match cli.tab {
-            TabId::All | TabId::Search | TabId::History | TabId::Hosts => "launcher",
-            TabId::Files => "files",
-            TabId::Agents => "agents",
+            TabId::All => "launcher",
             TabId::Commands => "commands",
+            TabId::Agents => "agents",
+            TabId::Files => "files",
+            TabId::Search => "search",
+            TabId::History => "history",
             TabId::Git => "git",
+            TabId::Hosts => "hosts",
         };
         let status = Command::new(bin)
             .args([
