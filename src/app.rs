@@ -111,11 +111,43 @@ pub struct App {
     status_message: Option<String>,
     rename_state: Option<RenameState>,
     close_confirm: Option<CloseConfirm>,
+    input_modal: Option<InputModal>,
     last_refresh: Instant,
     regions: UiRegions,
     needs_redraw: bool,
     should_quit: bool,
     pending_terminal_cmd: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+enum InputModal {
+    AgentPrompt {
+        title: String,
+        hint: String,
+        pane_ids: Vec<String>,
+        input: String,
+    },
+    SpawnAgent {
+        title: String,
+        hint: String,
+        cwd: std::path::PathBuf,
+        target: LaunchTarget,
+        workspace_id: Option<String>,
+        input: String,
+    },
+}
+
+impl InputModal {
+    fn as_ui_tuple(&self) -> (&str, &str, &str) {
+        match self {
+            InputModal::AgentPrompt {
+                title, hint, input, ..
+            }
+            | InputModal::SpawnAgent {
+                title, hint, input, ..
+            } => (title.as_str(), hint.as_str(), input.as_str()),
+        }
+    }
 }
 
 impl App {
@@ -166,6 +198,7 @@ impl App {
             status_message: None,
             rename_state: None,
             close_confirm: None,
+            input_modal: None,
             last_refresh: Instant::now(),
             regions: UiRegions::default(),
             needs_redraw: true,
@@ -241,6 +274,7 @@ impl App {
                     action_query: &self.action_query,
                     actions: &self.filtered_actions,
                     action_selected: self.action_selected,
+                    input_modal: self.input_modal.as_ref().map(InputModal::as_ui_tuple),
                     status_message: status_ref,
                 };
                 terminal.draw(|f| ui::draw(f, &state, &mut self.regions))?;
@@ -619,6 +653,10 @@ impl App {
             self.handle_close_confirm_key(key);
             return;
         }
+        if self.input_modal.is_some() {
+            self.handle_input_modal_key(key);
+            return;
+        }
 
         if self.actions_open {
             self.handle_actions_key(key);
@@ -712,6 +750,10 @@ impl App {
                 }
                 KeyCode::Char('r') => {
                     self.start_inline_rename();
+                    return;
+                }
+                KeyCode::Char('m') => {
+                    self.open_prompt_modal();
                     return;
                 }
                 KeyCode::Char('x') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
@@ -1073,6 +1115,142 @@ impl App {
         }
     }
 
+    fn open_prompt_modal(&mut self) {
+        let mut pane_ids: Vec<String> = if self.marked_ids.is_empty() {
+            Vec::new()
+        } else {
+            self.items
+                .iter()
+                .filter(|it| self.marked_ids.contains(&it.id))
+                .filter_map(|it| match &it.payload {
+                    ItemPayload::Pane { pane_id, .. } => Some(pane_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        if pane_ids.is_empty()
+            && let Some(item) = self.selected_item()
+            && let ItemPayload::Pane { pane_id, .. } = &item.payload
+        {
+            pane_ids.push(pane_id.clone());
+        }
+        if pane_ids.is_empty() {
+            self.status_message = Some("Select or mark pane(s) to send a prompt".to_string());
+            return;
+        }
+        let title = if pane_ids.len() == 1 {
+            format!("Prompt pane {}", pane_ids[0])
+        } else {
+            format!("Broadcast prompt to {} panes", pane_ids.len())
+        };
+        self.input_modal = Some(InputModal::AgentPrompt {
+            title,
+            hint: "Type prompt and press Enter to send (Esc to cancel)".to_string(),
+            pane_ids,
+            input: String::new(),
+        });
+    }
+
+    fn open_spawn_agent_modal(&mut self, item: &LauncherItem, target: LaunchTarget) {
+        let (cwd, workspace_id) = match &item.payload {
+            ItemPayload::Dir { path, .. } | ItemPayload::GitWorktree { path, .. } => {
+                (path.clone(), None)
+            }
+            ItemPayload::Workspace { workspace_id, cwd } => {
+                (cwd.clone(), Some(workspace_id.clone()))
+            }
+            ItemPayload::Tab {
+                workspace_id, cwd, ..
+            } => (
+                cwd.clone().unwrap_or_else(|| self.ctx.cwd.clone()),
+                Some(workspace_id.clone()),
+            ),
+            _ => (self.ctx.cwd.clone(), None),
+        };
+        let where_label = match target {
+            LaunchTarget::Tab => "new tab",
+            LaunchTarget::Pane | LaunchTarget::Popup => "new pane",
+        };
+        self.input_modal = Some(InputModal::SpawnAgent {
+            title: format!("Spawn AI Agent ({where_label})"),
+            hint: "Enter <kind> [name] (e.g. claude, codex, gemini, agy, opencode)".to_string(),
+            cwd,
+            target,
+            workspace_id,
+            input: "claude".to_string(),
+        });
+    }
+
+    fn handle_input_modal_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.input_modal = None;
+            }
+            KeyCode::Backspace => {
+                if let Some(
+                    InputModal::AgentPrompt { input, .. } | InputModal::SpawnAgent { input, .. },
+                ) = &mut self.input_modal
+                {
+                    input.pop();
+                }
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(
+                    InputModal::AgentPrompt { input, .. } | InputModal::SpawnAgent { input, .. },
+                ) = &mut self.input_modal
+                {
+                    input.push(c);
+                }
+            }
+            KeyCode::Enter => {
+                let Some(modal) = self.input_modal.take() else {
+                    return;
+                };
+                match modal {
+                    InputModal::AgentPrompt {
+                        pane_ids, input, ..
+                    } => {
+                        let trimmed = input.trim();
+                        if trimmed.is_empty() {
+                            return;
+                        }
+                        let mut sent = 0usize;
+                        for pid in &pane_ids {
+                            if self.ctx.client.send_prompt_to_pane(pid, trimmed).is_ok() {
+                                sent += 1;
+                            }
+                        }
+                        self.marked_ids.clear();
+                        self.status_message = Some(format!("Sent prompt to {sent} pane(s)"));
+                    }
+                    InputModal::SpawnAgent {
+                        cwd,
+                        target,
+                        workspace_id,
+                        input,
+                        ..
+                    } => {
+                        match crate::actions::spawn_agent_at(
+                            &self.ctx,
+                            target,
+                            &cwd,
+                            workspace_id.as_deref(),
+                            &input,
+                        ) {
+                            Ok(()) => {
+                                self.should_quit = true;
+                            }
+                            Err(e) => {
+                                self.status_message = Some(format!("Spawn failed: {e}"));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn run_quick_action(&mut self, kind: ActionKind) {
         let Some(item) = self.selected_item().cloned() else {
             return;
@@ -1113,6 +1291,14 @@ impl App {
                 }
                 self.refilter();
             }
+            return;
+        }
+        if kind == ActionKind::PromptAgent {
+            self.open_prompt_modal();
+            return;
+        }
+        if let ActionKind::SpawnAgent(target) = kind {
+            self.open_spawn_agent_modal(&item, target);
             return;
         }
         if kind == ActionKind::CloseTarget {

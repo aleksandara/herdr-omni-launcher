@@ -597,6 +597,15 @@ impl HerdrClient {
             "--trust-repository",
         ])
     }
+
+    pub fn agent_start(&self, name: &str, kind: &str, pane_id: &str) -> Result<()> {
+        self.cli_run(&["agent", "start", name, "--kind", kind, "--pane", pane_id])
+    }
+
+    pub fn send_prompt_to_pane(&self, pane_id: &str, prompt: &str) -> Result<()> {
+        self.pane_send_text(pane_id, prompt)?;
+        self.pane_send_keys(pane_id, "enter")
+    }
 }
 
 #[cfg(test)]

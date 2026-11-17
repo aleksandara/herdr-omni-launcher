@@ -59,6 +59,7 @@ pub struct UiState<'a> {
     pub action_query: &'a str,
     pub actions: &'a [ActionEntry],
     pub action_selected: usize,
+    pub input_modal: Option<(&'a str, &'a str, &'a str)>,
     pub status_message: Option<&'a str>,
 }
 
@@ -109,6 +110,66 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
     if state.actions_open {
         render_actions_modal(frame, area, state, regions);
     }
+    if let Some((title, hint, input)) = state.input_modal {
+        render_input_modal(frame, area, state.theme, title, hint, input);
+    }
+}
+
+fn render_input_modal(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    t: &Theme,
+    title: &str,
+    hint: &str,
+    input: &str,
+) {
+    let width = area.width.clamp(40, 72);
+    let height = 6u16.min(area.height.saturating_sub(2));
+    let pos_x = area.x + (area.width.saturating_sub(width)) / 2;
+    let pos_y = area.y + (area.height.saturating_sub(height)) / 2;
+    let modal = Rect::new(pos_x, pos_y, width, height);
+
+    frame.render_widget(Clear, modal);
+
+    let block = Block::default()
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(t.accent))
+        .style(Style::default().bg(t.surface_dim));
+
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+        ])
+        .split(inner);
+
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            format!(" {hint}"),
+            Style::default().fg(t.subtext0),
+        ))),
+        chunks[0],
+    );
+    frame.render_widget(
+        Paragraph::new("─".repeat(chunks[1].width as usize)).style(Style::default().fg(t.border)),
+        chunks[1],
+    );
+    let input_line = Line::from(vec![
+        Span::styled(" ❯ ", Style::default().fg(t.accent)),
+        Span::styled(input, Style::default().fg(t.text)),
+        Span::styled("▏", Style::default().fg(t.accent)),
+    ]);
+    frame.render_widget(Paragraph::new(input_line), chunks[2]);
 }
 
 fn render_tab_bar(
@@ -818,6 +879,7 @@ mod tests {
             action_query: "",
             actions: &[],
             action_selected: 0,
+            input_modal: None,
             status_message: None,
         };
         let mut regions = UiRegions::default();

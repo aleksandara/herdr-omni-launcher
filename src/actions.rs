@@ -125,6 +125,20 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                     is_default: false,
                 },
                 ActionEntry {
+                    kind: ActionKind::SpawnAgent(LaunchTarget::Pane),
+                    label: "Spawn AI agent in new pane".into(),
+                    shortcut: "",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::SpawnAgent(LaunchTarget::Tab),
+                    label: "Spawn AI agent in new tab".into(),
+                    shortcut: "",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
                     kind: ActionKind::CopyPath,
                     label: "Copy full path".into(),
                     shortcut: "Ctrl+Y",
@@ -154,6 +168,20 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 label: "Create new tab in workspace".into(),
                 shortcut: "Ctrl+T",
                 icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgent(LaunchTarget::Pane),
+                label: "Spawn AI agent in new pane".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgent(LaunchTarget::Tab),
+                label: "Spawn AI agent in new tab".into(),
+                shortcut: "",
+                icon: "",
                 is_default: false,
             },
             ActionEntry {
@@ -221,6 +249,13 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 label: "Send Ctrl+C (interrupt)".into(),
                 shortcut: "",
                 icon: "⏹",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::PromptAgent,
+                label: "Send prompt / broadcast to agent(s)".into(),
+                shortcut: "Ctrl+M",
+                icon: "",
                 is_default: false,
             },
             ActionEntry {
@@ -629,6 +664,20 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
             ActionEntry {
+                kind: ActionKind::SpawnAgent(LaunchTarget::Pane),
+                label: "Spawn AI agent in new pane".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgent(LaunchTarget::Tab),
+                label: "Spawn AI agent in new tab".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::PasteToPane,
                 label: "Paste worktree path into pane".into(),
                 shortcut: "",
@@ -888,7 +937,9 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::ToggleCollapse => Ok(ExecOutcome::StayOpen),
+        ActionKind::ToggleCollapse | ActionKind::PromptAgent | ActionKind::SpawnAgent(_) => {
+            Ok(ExecOutcome::StayOpen)
+        }
         ActionKind::ApproveAgent => {
             if let ItemPayload::Pane { pane_id, .. } = &item.payload {
                 ctx.client.pane_send_keys(pane_id, "enter")?;
@@ -1577,6 +1628,41 @@ fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::PathBuf {
     }
 }
 
+/// Parse `"kind [name]"` input for spawning an AI agent (defaults name to kind).
+#[must_use]
+pub fn parse_spawn_agent_input(input: &str) -> (&str, &str) {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return ("claude", "claude");
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let kind = parts.next().unwrap_or("claude");
+    let name = parts
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(kind);
+    (kind, name)
+}
+
+/// Create a pane/tab at `cwd` and start an agent using `herdr agent start`.
+pub fn spawn_agent_at(
+    ctx: &AppContext,
+    target: LaunchTarget,
+    cwd: &Path,
+    workspace_id: Option<&str>,
+    input: &str,
+) -> Result<()> {
+    let (kind, name) = parse_spawn_agent_input(input);
+    let new_pane = match target {
+        LaunchTarget::Tab => ctx
+            .client
+            .tab_create(workspace_id.or(ctx.caller_workspace_id.as_deref()), cwd)?,
+        LaunchTarget::Pane | LaunchTarget::Popup => create_pane_for_launch(ctx, cwd)?,
+    };
+    ctx.client.agent_start(name, kind, &new_pane)
+}
+
 /// Build an editor launch command, jumping to `line` when provided.
 #[must_use]
 pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> String {
@@ -2058,5 +2144,41 @@ mod tests {
         assert!(session_actions
             .iter()
             .any(|a| a.kind == ActionKind::StopSession));
+    }
+
+    #[test]
+    fn spawn_agent_and_prompt_actions_and_parser() {
+        assert_eq!(parse_spawn_agent_input(""), ("claude", "claude"));
+        assert_eq!(parse_spawn_agent_input("codex"), ("codex", "codex"));
+        assert_eq!(
+            parse_spawn_agent_input("claude fix-auth"),
+            ("claude", "fix-auth")
+        );
+
+        let cfg = LauncherConfig::default();
+        let dir = make_item(
+            ItemKind::Dir,
+            ItemPayload::Dir {
+                path: PathBuf::from("/repo"),
+                display_path: "/repo".into(),
+            },
+        );
+        let dir_actions = actions_for_item(&dir, &cfg);
+        assert!(dir_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::SpawnAgent(LaunchTarget::Pane)));
+
+        let pane = make_item(
+            ItemKind::Agent,
+            ItemPayload::Pane {
+                pane_id: "w1:p2".into(),
+                workspace_id: "w1".into(),
+                cwd: PathBuf::from("/repo"),
+            },
+        );
+        let pane_actions = actions_for_item(&pane, &cfg);
+        assert!(pane_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::PromptAgent));
     }
 }

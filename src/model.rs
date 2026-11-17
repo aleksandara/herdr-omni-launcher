@@ -449,6 +449,8 @@ pub enum ActionKind {
     ApproveAgent,
     SendYesToAgent,
     InterruptAgent,
+    PromptAgent,
+    SpawnAgent(LaunchTarget),
     CloseTarget,
     CopyId,
     CopyCwd,
