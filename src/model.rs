@@ -19,10 +19,11 @@ pub enum TabId {
     History,
     Agents,
     Git,
+    Hosts,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 7] = [
+    pub const ALL: [TabId; 8] = [
         TabId::All,
         TabId::Commands,
         TabId::Files,
@@ -30,6 +31,7 @@ impl TabId {
         TabId::History,
         TabId::Agents,
         TabId::Git,
+        TabId::Hosts,
     ];
 
     #[must_use]
@@ -42,6 +44,7 @@ impl TabId {
             TabId::History => "History",
             TabId::Agents => "Agents",
             TabId::Git => "Git",
+            TabId::Hosts => "Hosts",
         }
     }
 
@@ -55,6 +58,7 @@ impl TabId {
             TabId::History => "🕘",
             TabId::Agents => "🤖",
             TabId::Git => "🌿",
+            TabId::Hosts => "🌐",
         }
     }
 
@@ -67,20 +71,22 @@ impl TabId {
             TabId::Search => TabId::History,
             TabId::History => TabId::Agents,
             TabId::Agents => TabId::Git,
-            TabId::Git => TabId::All,
+            TabId::Git => TabId::Hosts,
+            TabId::Hosts => TabId::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            TabId::All => TabId::Git,
+            TabId::All => TabId::Hosts,
             TabId::Commands => TabId::All,
             TabId::Files => TabId::Commands,
             TabId::Search => TabId::Files,
             TabId::History => TabId::Search,
             TabId::Agents => TabId::History,
             TabId::Git => TabId::Agents,
+            TabId::Hosts => TabId::Git,
         }
     }
 }
@@ -225,6 +231,7 @@ pub enum ItemKind {
     GitWorktree,
     SearchMatch,
     HistoryCmd,
+    Host,
 }
 
 /// Visual tone for status indicators.
@@ -300,6 +307,11 @@ pub enum ItemPayload {
     HistoryCmd {
         command: String,
     },
+    Host {
+        id: String,
+        label: String,
+        target: String,
+    },
 }
 
 /// A single row in the launcher list.
@@ -345,9 +357,13 @@ pub enum ActionKind {
     // Agents / Herdr hierarchy actions
     FocusTarget,
     ToggleCollapse,
+    ApproveAgent,
+    SendYesToAgent,
+    InterruptAgent,
     CloseTarget,
     CopyId,
     CopyCwd,
+    OpenHostInNewTab,
 
     // Command actions
     RunCommand,

@@ -46,7 +46,7 @@ fn main() -> Result<()> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "herdr".to_string());
         let entrypoint = match cli.tab {
-            TabId::All | TabId::Search | TabId::History => "launcher",
+            TabId::All | TabId::Search | TabId::History | TabId::Hosts => "launcher",
             TabId::Files => "files",
             TabId::Agents => "agents",
             TabId::Commands => "commands",

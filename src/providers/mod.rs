@@ -5,6 +5,7 @@ pub mod commands;
 pub mod files;
 pub mod git;
 pub mod history;
+pub mod hosts;
 pub mod search;
 
 use crate::model::{AppContext, FileSubMode, GitSubMode, LauncherItem, TabId};
@@ -25,6 +26,7 @@ pub fn load_tab(
         TabId::History => history::load_history(ctx),
         TabId::Commands => commands::load_commands(ctx),
         TabId::Git => git::load_git(ctx, git_mode),
+        TabId::Hosts => hosts::load_hosts(ctx),
         TabId::All => load_all(ctx),
     }
 }

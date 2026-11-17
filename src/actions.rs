@@ -166,6 +166,27 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: true,
             },
             ActionEntry {
+                kind: ActionKind::ApproveAgent,
+                label: "Approve / send Enter to agent".into(),
+                shortcut: "",
+                icon: "✓",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SendYesToAgent,
+                label: "Send 'y' + Enter to agent".into(),
+                shortcut: "",
+                icon: "💬",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::InterruptAgent,
+                label: "Send Ctrl+C (interrupt)".into(),
+                shortcut: "",
+                icon: "⏹",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::CreateTabInDir,
                 label: "New tab in pane directory".into(),
                 shortcut: "Ctrl+T",
@@ -190,6 +211,22 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 kind: ActionKind::CopyId,
                 label: "Copy pane ID".into(),
                 shortcut: "",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Host { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenHostInNewTab,
+                label: "Attach remote Herdr in new tab".into(),
+                shortcut: "Enter",
+                icon: "🌐",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyId,
+                label: "Copy host target".into(),
+                shortcut: "Ctrl+Y",
                 icon: "📎",
                 is_default: false,
             },
@@ -524,6 +561,34 @@ pub fn execute_action(
             Ok(ExecOutcome::CloseLauncher)
         }
         ActionKind::ToggleCollapse => Ok(ExecOutcome::StayOpen),
+        ActionKind::ApproveAgent => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_send_keys(pane_id, "enter")?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::SendYesToAgent => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_run(pane_id, "y")?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::InterruptAgent => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_send_keys(pane_id, "ctrl+c")?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::OpenHostInNewTab => {
+            if let ItemPayload::Host { target, .. } = &item.payload {
+                let new_pane = ctx
+                    .client
+                    .tab_create(ctx.caller_workspace_id.as_deref(), &ctx.cwd)?;
+                ctx.client
+                    .pane_run(&new_pane, &format!("herdr --remote {}", shell_escape(target)))?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
         ActionKind::CloseTarget => {
             match &item.payload {
                 ItemPayload::Tab { tab_id, .. } => ctx.client.tab_close(tab_id)?,
@@ -537,6 +602,7 @@ pub fn execute_action(
                 ItemPayload::Workspace { workspace_id, .. } => workspace_id.as_str(),
                 ItemPayload::Tab { tab_id, .. } => tab_id.as_str(),
                 ItemPayload::Pane { pane_id, .. } => pane_id.as_str(),
+                ItemPayload::Host { target, .. } => target.as_str(),
                 _ => item.id.as_str(),
             };
             copy_to_clipboard(id);

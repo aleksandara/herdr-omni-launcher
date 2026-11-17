@@ -45,6 +45,18 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 .collect(),
             tail_to_bottom: false,
         },
+        ItemPayload::Host { id, label, target } => PreviewContent {
+            title: format!("Host: {label}"),
+            lines: vec![
+                Line::from(format!("ID:      {id}")),
+                Line::from(format!("Label:   {label}")),
+                Line::from(format!("Target:  {target}")),
+                Line::from(format!("Status:  {}", item.meta)),
+                Line::default(),
+                Line::from("Enter: attach in new tab"),
+            ],
+            tail_to_bottom: false,
+        },
         ItemPayload::Dir { path, display_path }
         | ItemPayload::GitWorktree {
             path,

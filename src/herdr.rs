@@ -423,6 +423,10 @@ impl HerdrClient {
         self.cli_run(&["pane", "run", pane_id, command])
     }
 
+    pub fn pane_send_keys(&self, pane_id: &str, keys: &str) -> Result<()> {
+        self.cli_run(&["pane", "send-keys", pane_id, keys])
+    }
+
     pub fn pane_focus(&self, pane_id: &str) -> Result<()> {
         if self
             .socket_call("pane.focus", json!({ "pane_id": pane_id }))
