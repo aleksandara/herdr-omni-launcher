@@ -15,15 +15,17 @@ pub enum TabId {
     All,
     Commands,
     Files,
+    Search,
     Agents,
     Git,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 5] = [
+    pub const ALL: [TabId; 6] = [
         TabId::All,
         TabId::Commands,
         TabId::Files,
+        TabId::Search,
         TabId::Agents,
         TabId::Git,
     ];
@@ -34,6 +36,7 @@ impl TabId {
             TabId::All => "All",
             TabId::Commands => "Commands",
             TabId::Files => "Files",
+            TabId::Search => "Search",
             TabId::Agents => "Agents",
             TabId::Git => "Git",
         }
@@ -45,6 +48,7 @@ impl TabId {
             TabId::All => "✦",
             TabId::Commands => "⌘",
             TabId::Files => "📄",
+            TabId::Search => "🔎",
             TabId::Agents => "🤖",
             TabId::Git => "🌿",
         }
@@ -55,7 +59,8 @@ impl TabId {
         match self {
             TabId::All => TabId::Commands,
             TabId::Commands => TabId::Files,
-            TabId::Files => TabId::Agents,
+            TabId::Files => TabId::Search,
+            TabId::Search => TabId::Agents,
             TabId::Agents => TabId::Git,
             TabId::Git => TabId::All,
         }
@@ -67,7 +72,8 @@ impl TabId {
             TabId::All => TabId::Git,
             TabId::Commands => TabId::All,
             TabId::Files => TabId::Commands,
-            TabId::Agents => TabId::Files,
+            TabId::Search => TabId::Files,
+            TabId::Agents => TabId::Search,
             TabId::Git => TabId::Agents,
         }
     }
@@ -211,6 +217,7 @@ pub enum ItemKind {
     GitBranch,
     GitCommit,
     GitWorktree,
+    SearchMatch,
 }
 
 /// Visual tone for status indicators.
@@ -277,6 +284,11 @@ pub enum ItemPayload {
     GitWorktree {
         path: PathBuf,
         branch: String,
+    },
+    SearchMatch {
+        path: PathBuf,
+        rel_path: String,
+        line_num: usize,
     },
 }
 

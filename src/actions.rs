@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 #[must_use]
 pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
     match &item.payload {
-        ItemPayload::File { .. } => vec![
+        ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => vec![
             ActionEntry {
                 kind: ActionKind::PasteToPane,
                 label: "Paste path into pane".into(),
@@ -706,6 +706,9 @@ fn paste_string_for_item(ctx: &AppContext, item: &LauncherItem) -> Option<String
                 display_path.clone()
             }
         }
+        ItemPayload::SearchMatch {
+            rel_path, line_num, ..
+        } => format!("{rel_path}:{line_num}"),
         ItemPayload::GitFile { rel_path, .. } => rel_path.clone(),
         ItemPayload::GitWorktree { path, .. } => path.to_string_lossy().to_string(),
         _ => return None,
@@ -788,7 +791,8 @@ fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf> {
         ItemPayload::File { path, .. }
         | ItemPayload::Dir { path, .. }
         | ItemPayload::GitFile { path, .. }
-        | ItemPayload::GitWorktree { path, .. } => Some(path.clone()),
+        | ItemPayload::GitWorktree { path, .. }
+        | ItemPayload::SearchMatch { path, .. } => Some(path.clone()),
         _ => None,
     }
 }
@@ -800,7 +804,9 @@ fn dir_path(item: &LauncherItem, fallback: &Path) -> Option<std::path::PathBuf> 
         | ItemPayload::Pane { cwd: path, .. }
         | ItemPayload::GitWorktree { path, .. } => Some(path.clone()),
         ItemPayload::Tab { cwd, .. } => Some(cwd.clone().unwrap_or_else(|| fallback.to_path_buf())),
-        ItemPayload::File { path, .. } | ItemPayload::GitFile { path, .. } => {
+        ItemPayload::File { path, .. }
+        | ItemPayload::GitFile { path, .. }
+        | ItemPayload::SearchMatch { path, .. } => {
             Some(path.parent().unwrap_or(fallback).to_path_buf())
         }
         _ => None,

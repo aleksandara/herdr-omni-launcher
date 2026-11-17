@@ -34,6 +34,7 @@ enum CacheKey {
     All,
     Commands,
     Agents,
+    Search,
     Files(FileSubMode),
     Git(GitSubMode),
 }
@@ -257,12 +258,17 @@ impl App {
             TabId::All => CacheKey::All,
             TabId::Commands => CacheKey::Commands,
             TabId::Agents => CacheKey::Agents,
+            TabId::Search => CacheKey::Search,
             TabId::Files => CacheKey::Files(self.file_mode),
             TabId::Git => CacheKey::Git(self.git_mode),
         }
     }
 
     fn activate_current_tab(&mut self) {
+        if self.active_tab == TabId::Search {
+            self.spawn_search_load();
+            return;
+        }
         let key = self.current_cache_key();
         if let Some(cached) = self.cache.get(&key) {
             self.items = cached.clone();
@@ -283,11 +289,40 @@ impl App {
         let tab = self.active_tab;
         let file_mode = self.file_mode;
         let git_mode = self.git_mode;
+        let query = self.query.clone();
         let tx = self.load_tx.clone();
 
         std::thread::spawn(move || {
-            let items = providers::load_tab(&ctx, tab, file_mode, git_mode);
+            let items = providers::load_tab(&ctx, tab, file_mode, git_mode, &query);
             let _ = tx.send(LoadResult { key, items });
+        });
+    }
+
+    fn spawn_search_load(&mut self) {
+        if self.query.trim().len() < 2 {
+            self.items.clear();
+            self.visible.clear();
+            self.selected = 0;
+            self.preview = PreviewContent::default();
+            self.loading_key = None;
+            return;
+        }
+        self.loading_key = Some(CacheKey::Search);
+        let ctx = self.ctx.clone();
+        let query = self.query.clone();
+        let tx = self.load_tx.clone();
+        std::thread::spawn(move || {
+            let items = providers::load_tab(
+                &ctx,
+                TabId::Search,
+                FileSubMode::Files,
+                GitSubMode::All,
+                &query,
+            );
+            let _ = tx.send(LoadResult {
+                key: CacheKey::Search,
+                items,
+            });
         });
     }
 
@@ -380,14 +415,15 @@ impl App {
             return;
         }
 
-        // Alt+1..5 jumps to tabs directly
+        // Alt+1..6 jumps to tabs directly
         if key.modifiers.contains(KeyModifiers::ALT) {
             match key.code {
                 KeyCode::Char('1') => return self.switch_tab(TabId::All),
                 KeyCode::Char('2') => return self.switch_tab(TabId::Commands),
                 KeyCode::Char('3') => return self.switch_tab(TabId::Files),
-                KeyCode::Char('4') => return self.switch_tab(TabId::Agents),
-                KeyCode::Char('5') => return self.switch_tab(TabId::Git),
+                KeyCode::Char('4') => return self.switch_tab(TabId::Search),
+                KeyCode::Char('5') => return self.switch_tab(TabId::Agents),
+                KeyCode::Char('6') => return self.switch_tab(TabId::Git),
                 KeyCode::Enter => return self.open_actions_modal(),
                 _ => {}
             }
@@ -488,13 +524,21 @@ impl App {
             KeyCode::Right if self.query.is_empty() => self.handle_right_empty(),
             KeyCode::Enter => self.run_default_action(),
             KeyCode::Backspace if self.query.pop().is_some() => {
-                self.refilter();
-                self.trigger_preview();
+                if self.active_tab == TabId::Search {
+                    self.spawn_search_load();
+                } else {
+                    self.refilter();
+                    self.trigger_preview();
+                }
             }
             KeyCode::Char(c) => {
                 self.query.push(c);
-                self.refilter();
-                self.trigger_preview();
+                if self.active_tab == TabId::Search {
+                    self.spawn_search_load();
+                } else {
+                    self.refilter();
+                    self.trigger_preview();
+                }
             }
             _ => {}
         }

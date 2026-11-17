@@ -4,6 +4,7 @@ pub mod agents;
 pub mod commands;
 pub mod files;
 pub mod git;
+pub mod search;
 
 use crate::model::{AppContext, FileSubMode, GitSubMode, LauncherItem, TabId};
 
@@ -14,10 +15,12 @@ pub fn load_tab(
     tab: TabId,
     file_mode: FileSubMode,
     git_mode: GitSubMode,
+    query: &str,
 ) -> Vec<LauncherItem> {
     match tab {
         TabId::Agents => agents::load_agents(ctx),
         TabId::Files => files::load_files(ctx, file_mode),
+        TabId::Search => search::load_search(ctx, query),
         TabId::Commands => commands::load_commands(ctx),
         TabId::Git => git::load_git(ctx, git_mode),
         TabId::All => load_all(ctx),

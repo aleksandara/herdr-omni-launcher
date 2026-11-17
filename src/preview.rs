@@ -25,7 +25,16 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     match &item.payload {
         ItemPayload::File { path, display_path } => PreviewContent {
             title: display_path.clone(),
-            lines: preview_file(path),
+            lines: preview_file(path, None),
+            tail_to_bottom: false,
+        },
+        ItemPayload::SearchMatch {
+            path,
+            rel_path,
+            line_num,
+        } => PreviewContent {
+            title: format!("{rel_path}:{line_num}"),
+            lines: preview_file(path, Some(*line_num)),
             tail_to_bottom: false,
         },
         ItemPayload::Dir { path, display_path }
@@ -147,7 +156,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                     &["diff", "--cached", "--color=always", "--", rel_path],
                 )
             } else if status_code == "??" {
-                preview_file(path)
+                preview_file(path, None)
             } else {
                 run_git_preview(git_root, &["diff", "--color=always", "--", rel_path])
             };
@@ -155,7 +164,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: format!("{rel_path} [{label}:{status_code}]"),
                 lines: if lines.is_empty() {
-                    preview_file(path)
+                    preview_file(path, None)
                 } else {
                     lines
                 },
@@ -192,7 +201,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     }
 }
 
-fn preview_file(path: &Path) -> Vec<Line<'static>> {
+fn preview_file(path: &Path, highlight_line: Option<usize>) -> Vec<Line<'static>> {
     let Ok(mut file) = File::open(path) else {
         return vec![Line::from(format!("Cannot open {}", path.display()))];
     };
@@ -204,14 +213,28 @@ fn preview_file(path: &Path) -> Vec<Line<'static>> {
         return vec![Line::from(format!("Binary file ({})", path.display()))];
     }
 
+    let range = match highlight_line {
+        Some(ln) => {
+            let start = ln.saturating_sub(25).max(1);
+            let end = ln + 60;
+            format!("{start}:{end}")
+        }
+        None => ":120".to_string(),
+    };
+    let mut bat_args = vec![
+        "--style=numbers".to_string(),
+        "--color=always".to_string(),
+        "--paging=never".to_string(),
+        "--line-range".to_string(),
+        range,
+    ];
+    if let Some(ln) = highlight_line {
+        bat_args.push("--highlight-line".to_string());
+        bat_args.push(ln.to_string());
+    }
+
     if let Ok(out) = Command::new("bat")
-        .args([
-            "--style=numbers",
-            "--color=always",
-            "--paging=never",
-            "--line-range",
-            ":120",
-        ])
+        .args(&bat_args)
         .arg(path)
         .env(
             "BAT_THEME",
