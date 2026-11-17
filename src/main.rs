@@ -3,6 +3,7 @@
 mod actions;
 mod ansi;
 mod app;
+mod config;
 mod fuzzy;
 mod herdr;
 mod model;

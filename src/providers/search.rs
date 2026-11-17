@@ -6,25 +6,104 @@ use std::process::Command;
 
 const MAX_MATCHES: usize = 300;
 
-/// Run `rg --vimgrep --smart-case` for `query` in `ctx.cwd` (or `ctx.git_root`).
+/// Run `rg --vimgrep --smart-case` (or pure-Rust fallback) for `query` in `ctx.cwd` (or `ctx.git_root`).
 #[must_use]
 pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
+    if !ctx.config.features.ripgrep_search {
+        return Vec::new();
+    }
     let trimmed = query.trim();
     if trimmed.len() < 2 {
         return Vec::new();
     }
     let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
-    let Ok(out) = Command::new("rg")
-        .args(["--vimgrep", "--smart-case", "--max-count", "8", "--", trimmed])
-        .current_dir(root)
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !out.status.success() && out.stdout.is_empty() {
-        return Vec::new();
+    let grep = ctx.config.tools.grep.as_str();
+    if grep != "native"
+        && let Ok(out) = Command::new(grep)
+            .args(["--vimgrep", "--smart-case", "--max-count", "8", "--", trimmed])
+            .current_dir(root)
+            .output()
+        && (out.status.success() || !out.stdout.is_empty())
+    {
+        return parse_vimgrep_output(root, &String::from_utf8_lossy(&out.stdout));
     }
-    parse_vimgrep_output(root, &String::from_utf8_lossy(&out.stdout))
+    native_grep(root, trimmed)
+}
+
+/// Pure-Rust recursive case-insensitive search fallback when `rg` is disabled or unavailable.
+#[must_use]
+pub fn native_grep(base_dir: &Path, query: &str) -> Vec<LauncherItem> {
+    let needle = query.to_ascii_lowercase();
+    let mut items = Vec::new();
+    let mut stack = vec![base_dir.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        if items.len() >= MAX_MATCHES {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if items.len() >= MAX_MATCHES {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if matches!(name.as_str(), ".git" | "target" | "node_modules") {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(path);
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if bytes.len() > 256 * 1024 || bytes.contains(&0) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let rel = path
+                .strip_prefix(base_dir)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or(name);
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(&needle) {
+                    let line_num = idx + 1;
+                    let snippet = line.trim();
+                    items.push(LauncherItem {
+                        id: format!("rg:{rel}:{line_num}"),
+                        kind: ItemKind::SearchMatch,
+                        title: format!("{rel}:{line_num}"),
+                        subtitle: snippet.to_string(),
+                        meta: format!("L{line_num}"),
+                        shortcut: None,
+                        indent: 0,
+                        tree_key: None,
+                        parent_keys: Vec::new(),
+                        has_children: false,
+                        is_focused: false,
+                        status_glyph: None,
+                        status_tone: StatusTone::Normal,
+                        icon: "🔎".to_string(),
+                        icon_color: None,
+                        search_extra: snippet.to_string(),
+                        score_boost: 0,
+                        payload: ItemPayload::SearchMatch {
+                            path: path.clone(),
+                            rel_path: rel.clone(),
+                            line_num,
+                        },
+                    });
+                    if items.len() >= MAX_MATCHES {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    items
 }
 
 /// Parse `rg --vimgrep` lines (`file:line:col:text`) into [`LauncherItem`]s.
@@ -94,5 +173,12 @@ mod tests {
         assert_eq!(items[0].title, "src/main.rs:12");
         assert_eq!(items[0].subtitle, "fn main() -> Result<()> {");
         assert_eq!(items[1].meta, "L42");
+    }
+
+    #[test]
+    fn native_grep_finds_matches_without_rg() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let items = native_grep(&root, "LauncherConfig");
+        assert!(!items.is_empty());
     }
 }

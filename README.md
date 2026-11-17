@@ -38,3 +38,37 @@ description = "omni launcher"
 ```
 
 Then run `herdr server reload-config`.
+
+## Configuration
+
+Optional config file at `~/.config/herdr/plugins/config/herdr-omni-launcher/config.toml`:
+
+```toml
+[features]
+zoxide = true
+home_search = true
+ripgrep_search = true
+shell_history = true
+remote_hosts = true
+bat_preview = true
+mru_ranking = true
+
+[tools]
+editor = "fresh"
+diff_tool = "hunk"
+git_ui = "lazygit"
+file_browser = "yazi"
+finder = "fd"          # or "native" for pure-Rust walker
+grep = "rg"            # or "native" for pure-Rust search
+
+[launch]
+diff_target = "popup"  # "popup" | "pane" | "tab"
+git_ui_target = "popup"
+editor_target = "pane"
+browser_target = "pane"
+popup_commands_target = "popup"
+
+[layout]
+pane_strategy = "auto" # "auto" | "tilish" | "split_right" | "split_down"
+tilish_action = "herdr-tilish.new-pane"
+```

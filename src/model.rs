@@ -1,5 +1,6 @@
 //! Core extensible data model for `herdr-omni-launcher`.
 
+use crate::config::{LaunchTarget, LauncherConfig};
 use crate::herdr::HerdrClient;
 use clap::ValueEnum;
 use std::path::PathBuf;
@@ -89,6 +90,48 @@ impl TabId {
             TabId::Hosts => TabId::Git,
         }
     }
+
+    #[must_use]
+    pub fn is_enabled(self, cfg: &LauncherConfig) -> bool {
+        match self {
+            TabId::Search => cfg.features.ripgrep_search,
+            TabId::History => cfg.features.shell_history,
+            TabId::Hosts => cfg.features.remote_hosts,
+            _ => true,
+        }
+    }
+
+    #[must_use]
+    pub fn enabled_tabs(cfg: &LauncherConfig) -> Vec<TabId> {
+        TabId::ALL
+            .into_iter()
+            .filter(|t| t.is_enabled(cfg))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn next_enabled(self, cfg: &LauncherConfig) -> Self {
+        let mut cur = self.next();
+        for _ in 0..TabId::ALL.len() {
+            if cur.is_enabled(cfg) {
+                return cur;
+            }
+            cur = cur.next();
+        }
+        TabId::All
+    }
+
+    #[must_use]
+    pub fn prev_enabled(self, cfg: &LauncherConfig) -> Self {
+        let mut cur = self.prev();
+        for _ in 0..TabId::ALL.len() {
+            if cur.is_enabled(cfg) {
+                return cur;
+            }
+            cur = cur.prev();
+        }
+        TabId::All
+    }
 }
 
 /// Sub-bar modes for the `Files` tab (mirrors `C-b C-p` + `Home`).
@@ -158,6 +201,23 @@ impl FileSubMode {
             FileSubMode::Home => FileSubMode::Zoxide,
             FileSubMode::All => FileSubMode::Home,
         }
+    }
+
+    #[must_use]
+    pub fn is_enabled(self, cfg: &LauncherConfig) -> bool {
+        match self {
+            FileSubMode::Zoxide => cfg.features.zoxide,
+            FileSubMode::Home => cfg.features.home_search,
+            _ => true,
+        }
+    }
+
+    #[must_use]
+    pub fn enabled_modes(cfg: &LauncherConfig) -> Vec<FileSubMode> {
+        FileSubMode::ALL
+            .into_iter()
+            .filter(|m| m.is_enabled(cfg))
+            .collect()
     }
 }
 
@@ -350,12 +410,11 @@ pub struct LauncherItem {
 pub enum ActionKind {
     // File & Dir actions
     PasteToPane,
-    OpenFreshNewPaneRight,
-    OpenFreshNewPaneDown,
-    OpenFreshNewTab,
-    OpenYaziNewPane,
+    OpenEditorIn(LaunchTarget),
+    OpenBrowserIn(LaunchTarget),
     CreateTabInDir,
     CreateWorkspaceInDir,
+    NewPaneInDir,
     SplitPaneRightInDir,
     SplitPaneDownInDir,
     CopyPath,
@@ -373,18 +432,19 @@ pub enum ActionKind {
 
     // Command actions
     RunCommand,
+    RunPopupCommandIn(LaunchTarget),
     RunCommandInPane,
     RunCommandInNewPane,
     CopyCommand,
 
     // Git actions
     CheckoutBranch,
-    OpenLazygit,
-    OpenHunkFileDiff,
-    OpenHunkStagedDiff,
-    OpenHunkWorkingDiff,
-    CompareWithHunk,
-    OpenHunkCommitShow,
+    OpenLazygitIn(LaunchTarget),
+    OpenHunkFileDiffIn(LaunchTarget),
+    OpenHunkStagedDiffIn(LaunchTarget),
+    OpenHunkWorkingDiffIn(LaunchTarget),
+    CompareWithHunkIn(LaunchTarget),
+    OpenHunkCommitShowIn(LaunchTarget),
     PasteGitValue,
 }
 
@@ -469,6 +529,7 @@ impl ScopeFilter {
 #[derive(Clone, Debug)]
 pub struct AppContext {
     pub client: HerdrClient,
+    pub config: LauncherConfig,
     pub caller_pane_id: Option<String>,
     pub caller_workspace_id: Option<String>,
     pub cwd: PathBuf,
@@ -481,6 +542,7 @@ impl AppContext {
     #[must_use]
     pub fn discover() -> Self {
         let client = HerdrClient::from_env();
+        let config = LauncherConfig::load();
         let (pane_id, cwd, is_agent_pane) = client.current_pane_context();
         let git_root = find_git_root(&cwd);
         let home_dir = std::env::var_os("HOME").map_or_else(|| cwd.clone(), PathBuf::from);
@@ -489,6 +551,7 @@ impl AppContext {
             caller_workspace_id: client.caller_workspace_id.clone(),
             caller_pane_id: pane_id,
             client,
+            config,
             cwd,
             git_root,
             home_dir,

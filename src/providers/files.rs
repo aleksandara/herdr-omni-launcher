@@ -13,35 +13,46 @@ const MAX_LOCAL_ENTRIES: usize = 15_000;
 /// Load file/directory items for the requested [`FileSubMode`].
 #[must_use]
 pub fn load_files(ctx: &AppContext, mode: FileSubMode) -> Vec<LauncherItem> {
+    if !mode.is_enabled(&ctx.config) {
+        return Vec::new();
+    }
+    let finder = ctx.config.tools.finder.as_str();
     match mode {
-        FileSubMode::Files => run_fd(
+        FileSubMode::Files => find_entries(
+            finder,
             &ctx.cwd,
             &["-H", "--type", "f", "--exclude", ".git"],
             MAX_LOCAL_ENTRIES,
             false,
             false,
+            false,
         ),
-        FileSubMode::Dirs => run_fd(
+        FileSubMode::Dirs => find_entries(
+            finder,
             &ctx.cwd,
             &["-H", "--type", "d", "--exclude", ".git"],
             MAX_LOCAL_ENTRIES,
             true,
+            false,
             false,
         ),
         FileSubMode::GitRoot => {
             let Some(root) = &ctx.git_root else {
                 return Vec::new();
             };
-            run_fd(
+            find_entries(
+                finder,
                 root,
                 &["-H", "--type", "f", "--exclude", ".git"],
                 MAX_LOCAL_ENTRIES,
                 false,
                 false,
+                false,
             )
         }
         FileSubMode::Zoxide => load_zoxide(ctx),
-        FileSubMode::Home => run_fd(
+        FileSubMode::Home => find_entries(
+            finder,
             &ctx.home_dir,
             &[
                 "-H",
@@ -61,36 +72,60 @@ pub fn load_files(ctx: &AppContext, mode: FileSubMode) -> Vec<LauncherItem> {
             MAX_HOME_ENTRIES,
             false,
             true,
+            false,
         ),
-        FileSubMode::All => run_fd(
+        FileSubMode::All => find_entries(
+            finder,
             &ctx.cwd,
             &["-H", "--no-ignore", "--type", "f", "--exclude", "node_modules"],
             MAX_LOCAL_ENTRIES,
             false,
             false,
+            true,
         ),
     }
 }
 
-fn run_fd(
+fn find_entries(
+    finder: &str,
     base_dir: &Path,
-    args: &[&str],
+    fd_args: &[&str],
+    limit: usize,
+    force_dir: bool,
+    is_home: bool,
+    dirs_only_false_include_all: bool,
+) -> Vec<LauncherItem> {
+    if finder != "native" {
+        let mut cmd = Command::new(finder);
+        cmd.args(fd_args)
+            .current_dir(base_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Ok(mut child) = cmd.spawn()
+            && let Some(stdout) = child.stdout.take()
+        {
+            return collect_fd_stdout(&mut child, stdout, base_dir, limit, force_dir, is_home);
+        }
+    }
+    let max_depth = if is_home { 6 } else { 12 };
+    native_walk(
+        base_dir,
+        limit,
+        max_depth,
+        force_dir,
+        is_home,
+        !dirs_only_false_include_all,
+    )
+}
+
+fn collect_fd_stdout(
+    child: &mut std::process::Child,
+    stdout: std::process::ChildStdout,
+    base_dir: &Path,
     limit: usize,
     force_dir: bool,
     is_home: bool,
 ) -> Vec<LauncherItem> {
-    let mut cmd = Command::new("fd");
-    cmd.args(args)
-        .current_dir(base_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-
-    let Ok(mut child) = cmd.spawn() else {
-        return Vec::new();
-    };
-    let Some(stdout) = child.stdout.take() else {
-        return Vec::new();
-    };
 
     let reader = BufReader::new(stdout);
     let mut items = Vec::new();
@@ -220,4 +255,98 @@ fn ext_label(path: &str) -> String {
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default()
+}
+
+/// Pure-Rust fallback directory walker used when `fd` is disabled or unavailable.
+#[must_use]
+pub fn native_walk(
+    base_dir: &Path,
+    limit: usize,
+    max_depth: usize,
+    dirs_only: bool,
+    is_home: bool,
+    skip_hidden_git: bool,
+) -> Vec<LauncherItem> {
+    let mut items = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(base_dir.to_path_buf(), 0)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        if items.len() >= limit || depth > max_depth {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if items.len() >= limit {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == "node_modules" || name == ".Trash" || (skip_hidden_git && name == ".git") {
+                continue;
+            }
+            let full = entry.path();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if is_dir && depth < max_depth {
+                stack.push((full.clone(), depth + 1));
+            }
+            if dirs_only && !is_dir {
+                continue;
+            }
+            if !dirs_only && is_dir && !is_home {
+                continue;
+            }
+            let rel = full
+                .strip_prefix(base_dir)
+                .map_or_else(|_| name.clone(), |p| p.to_string_lossy().to_string());
+            let display = if is_home { format!("~/{rel}") } else { rel.clone() };
+            items.push(LauncherItem {
+                id: format!("path:{}", full.display()),
+                kind: if is_dir { ItemKind::Dir } else { ItemKind::File },
+                title: display.clone(),
+                subtitle: name,
+                meta: if is_dir { "dir".into() } else { ext_label(&rel) },
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: None,
+                status_tone: if is_dir {
+                    StatusTone::Accent
+                } else {
+                    StatusTone::Normal
+                },
+                icon: if is_dir { "📁" } else { "📄" }.to_string(),
+                icon_color: None,
+                search_extra: full.to_string_lossy().to_string(),
+                score_boost: 0,
+                payload: if is_dir {
+                    ItemPayload::Dir {
+                        path: full,
+                        display_path: display,
+                    }
+                } else {
+                    ItemPayload::File {
+                        path: full,
+                        display_path: display,
+                    }
+                },
+            });
+        }
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_walk_lists_files_without_fd() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let items = native_walk(&root, 100, 3, false, false, true);
+        assert!(items.iter().any(|i| i.title.ends_with("main.rs")));
+    }
 }

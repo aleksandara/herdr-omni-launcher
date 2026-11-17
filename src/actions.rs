@@ -1,13 +1,21 @@
 //! Action catalog and execution engine.
 
+use crate::config::{LaunchTarget, LauncherConfig, PaneStrategy};
 use crate::model::{ActionEntry, ActionKind, AppContext, ItemPayload, LauncherItem};
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Return the ordered list of actions for `item`.
 #[must_use]
-pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
+pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<ActionEntry> {
+    let editor = &cfg.tools.editor;
+    let diff = &cfg.tools.diff_tool;
+    let git_ui = &cfg.tools.git_ui;
+    let browser = &cfg.tools.file_browser;
+    let tilish = cfg.uses_tilish();
+
     match &item.payload {
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => vec![
             ActionEntry {
@@ -18,78 +26,27 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: true,
             },
             ActionEntry {
-                kind: ActionKind::OpenFreshNewPaneRight,
-                label: "Open in fresh (new pane right)".into(),
+                kind: ActionKind::OpenEditorIn(LaunchTarget::Pane),
+                label: format!("Open in {editor} (new pane)"),
                 shortcut: "Ctrl+E",
                 icon: "📝",
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenFreshNewPaneDown,
-                label: "Open in fresh (new pane down)".into(),
+                kind: ActionKind::OpenEditorIn(LaunchTarget::Tab),
+                label: format!("Open in {editor} (new tab)"),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenEditorIn(LaunchTarget::Popup),
+                label: format!("Open in {editor} (popup)"),
                 shortcut: "",
-                icon: "📝",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenFreshNewTab,
-                label: "Open in fresh (new tab)".into(),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CopyPath,
-                label: "Copy full path".into(),
-                shortcut: "Ctrl+Y",
-                icon: "📎",
-                is_default: false,
-            },
-        ],
-        ItemPayload::Dir { .. } => vec![
-            ActionEntry {
-                kind: ActionKind::PasteToPane,
-                label: "Paste directory into pane".into(),
-                shortcut: "Enter",
-                icon: "📋",
-                is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::CreateTabInDir,
-                label: "Create new tab in directory".into(),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CreateWorkspaceInDir,
-                label: "Create new workspace in directory".into(),
-                shortcut: "Ctrl+W",
-                icon: "▣",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::SplitPaneRightInDir,
-                label: "Split pane right in directory".into(),
-                shortcut: "Ctrl+V",
                 icon: "◫",
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::SplitPaneDownInDir,
-                label: "Split pane down in directory".into(),
-                shortcut: "",
-                icon: "⬓",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenYaziNewPane,
-                label: "Open yazi in new pane".into(),
-                shortcut: "Ctrl+E",
-                icon: "📁",
-                is_default: false,
-            },
-            ActionEntry {
                 kind: ActionKind::CopyPath,
                 label: "Copy full path".into(),
                 shortcut: "Ctrl+Y",
@@ -97,6 +54,86 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
         ],
+        ItemPayload::Dir { .. } => {
+            let mut list = vec![
+                ActionEntry {
+                    kind: ActionKind::PasteToPane,
+                    label: "Paste directory into pane".into(),
+                    shortcut: "Enter",
+                    icon: "📋",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::CreateTabInDir,
+                    label: "Create new tab in directory".into(),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CreateWorkspaceInDir,
+                    label: "Create new workspace in directory".into(),
+                    shortcut: "Ctrl+W",
+                    icon: "▣",
+                    is_default: false,
+                },
+            ];
+            if tilish {
+                list.push(ActionEntry {
+                    kind: ActionKind::NewPaneInDir,
+                    label: "New pane in directory (tilish)".into(),
+                    shortcut: "Ctrl+V",
+                    icon: "◫",
+                    is_default: false,
+                });
+            } else {
+                list.push(ActionEntry {
+                    kind: ActionKind::SplitPaneRightInDir,
+                    label: "Split pane right in directory".into(),
+                    shortcut: "Ctrl+V",
+                    icon: "◫",
+                    is_default: false,
+                });
+                list.push(ActionEntry {
+                    kind: ActionKind::SplitPaneDownInDir,
+                    label: "Split pane down in directory".into(),
+                    shortcut: "",
+                    icon: "⬓",
+                    is_default: false,
+                });
+            }
+            list.extend([
+                ActionEntry {
+                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Pane),
+                    label: format!("Open {browser} (new pane)"),
+                    shortcut: "Ctrl+E",
+                    icon: "📁",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Tab),
+                    label: format!("Open {browser} (new tab)"),
+                    shortcut: "",
+                    icon: "🗂",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Popup),
+                    label: format!("Open {browser} (popup)"),
+                    shortcut: "",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CopyPath,
+                    label: "Copy full path".into(),
+                    shortcut: "Ctrl+Y",
+                    icon: "📎",
+                    is_default: false,
+                },
+            ]);
+            list
+        }
         ItemPayload::Workspace { .. } => vec![
             ActionEntry {
                 kind: ActionKind::FocusTarget,
@@ -231,29 +268,47 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
         ],
-        ItemPayload::Command { .. } => vec![
-            ActionEntry {
+        ItemPayload::Command { command_type, .. } => {
+            let mut list = vec![ActionEntry {
                 kind: ActionKind::RunCommand,
-                label: "Run command".into(),
+                label: "Run command (default)".into(),
                 shortcut: "Enter",
                 icon: "▶",
                 is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::RunCommandInNewPane,
-                label: "Run in new pane".into(),
-                shortcut: "Ctrl+E",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
+            }];
+            if command_type == "popup" {
+                list.push(ActionEntry {
+                    kind: ActionKind::RunPopupCommandIn(LaunchTarget::Pane),
+                    label: "Run in new pane".into(),
+                    shortcut: "Ctrl+E",
+                    icon: "◫",
+                    is_default: false,
+                });
+                list.push(ActionEntry {
+                    kind: ActionKind::RunPopupCommandIn(LaunchTarget::Tab),
+                    label: "Run in new tab".into(),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                });
+            } else {
+                list.push(ActionEntry {
+                    kind: ActionKind::RunCommandInNewPane,
+                    label: "Run in new pane".into(),
+                    shortcut: "Ctrl+E",
+                    icon: "◫",
+                    is_default: false,
+                });
+            }
+            list.push(ActionEntry {
                 kind: ActionKind::CopyCommand,
                 label: "Copy command".into(),
                 shortcut: "Ctrl+Y",
                 icon: "📎",
                 is_default: false,
-            },
-        ],
+            });
+            list
+        }
         ItemPayload::HistoryCmd { .. } => vec![
             ActionEntry {
                 kind: ActionKind::PasteToPane,
@@ -286,29 +341,43 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitFile { .. } => vec![
             ActionEntry {
-                kind: ActionKind::OpenHunkFileDiff,
-                label: "Diff this file in hunk".into(),
+                kind: ActionKind::OpenHunkFileDiffIn(cfg.launch.diff_target),
+                label: format!("Diff file in {diff}"),
                 shortcut: "Enter",
                 icon: "±",
                 is_default: true,
             },
             ActionEntry {
-                kind: ActionKind::OpenHunkStagedDiff,
-                label: "Review all staged changes in hunk".into(),
+                kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Pane),
+                label: format!("Diff file in {diff} (new pane)"),
+                shortcut: "",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Tab),
+                label: format!("Diff file in {diff} (new tab)"),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkStagedDiffIn(cfg.launch.diff_target),
+                label: format!("Review all staged in {diff}"),
                 shortcut: "",
                 icon: "🟢",
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenHunkWorkingDiff,
-                label: "Review all unstaged changes in hunk".into(),
+                kind: ActionKind::OpenHunkWorkingDiffIn(cfg.launch.diff_target),
+                label: format!("Review all unstaged in {diff}"),
                 shortcut: "",
                 icon: "📝",
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenFreshNewPaneRight,
-                label: "Open in fresh (new pane)".into(),
+                kind: ActionKind::OpenEditorIn(LaunchTarget::Pane),
+                label: format!("Open in {editor} (new pane)"),
                 shortcut: "Ctrl+E",
                 icon: "📄",
                 is_default: false,
@@ -321,10 +390,24 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenLazygit,
-                label: "Open lazygit".into(),
+                kind: ActionKind::OpenLazygitIn(LaunchTarget::Popup),
+                label: format!("Open {git_ui} (popup)"),
                 shortcut: "Ctrl+G",
                 icon: "🌿",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygitIn(LaunchTarget::Pane),
+                label: format!("Open {git_ui} (new pane)"),
+                shortcut: "",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygitIn(LaunchTarget::Tab),
+                label: format!("Open {git_ui} (new tab)"),
+                shortcut: "",
+                icon: "🗂",
                 is_default: false,
             },
             ActionEntry {
@@ -337,31 +420,31 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitBranch { .. } => vec![
             ActionEntry {
-                kind: ActionKind::CompareWithHunk,
-                label: "Compare all changes vs branch in hunk".into(),
+                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                label: format!("Compare all changes vs branch in {diff}"),
                 shortcut: "Enter",
                 icon: "±",
                 is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
+                label: format!("Compare vs branch in {diff} (new pane)"),
+                shortcut: "",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
+                label: format!("Compare vs branch in {diff} (new tab)"),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::CheckoutBranch,
                 label: "Checkout branch".into(),
                 shortcut: "",
                 icon: "🌿",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkStagedDiff,
-                label: "Review staged changes in hunk".into(),
-                shortcut: "",
-                icon: "🟢",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkWorkingDiff,
-                label: "Review unstaged changes in hunk".into(),
-                shortcut: "",
-                icon: "📝",
                 is_default: false,
             },
             ActionEntry {
@@ -372,8 +455,8 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenLazygit,
-                label: "Open lazygit".into(),
+                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                label: format!("Open {git_ui}"),
                 shortcut: "Ctrl+G",
                 icon: "🌿",
                 is_default: false,
@@ -381,15 +464,29 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitCommit { .. } => vec![
             ActionEntry {
-                kind: ActionKind::OpenHunkCommitShow,
-                label: "Show commit in hunk".into(),
+                kind: ActionKind::OpenHunkCommitShowIn(cfg.launch.diff_target),
+                label: format!("Show commit in {diff}"),
                 shortcut: "Enter",
                 icon: "±",
                 is_default: true,
             },
             ActionEntry {
-                kind: ActionKind::CompareWithHunk,
-                label: "Compare all changes vs commit in hunk".into(),
+                kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Pane),
+                label: format!("Show commit in {diff} (new pane)"),
+                shortcut: "",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab),
+                label: format!("Show commit in {diff} (new tab)"),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                label: format!("Compare all changes vs commit in {diff}"),
                 shortcut: "",
                 icon: "±",
                 is_default: false,
@@ -402,8 +499,8 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
             ActionEntry {
-                kind: ActionKind::OpenLazygit,
-                label: "Open lazygit".into(),
+                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                label: format!("Open {git_ui}"),
                 shortcut: "Ctrl+G",
                 icon: "🌿",
                 is_default: false,
@@ -411,15 +508,36 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitDiffExpr { .. } => vec![
             ActionEntry {
-                kind: ActionKind::CompareWithHunk,
-                label: "Run hunk diff with these args".into(),
+                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                label: format!("Run {diff} diff (default)"),
                 shortcut: "Enter",
                 icon: "±",
                 is_default: true,
             },
             ActionEntry {
-                kind: ActionKind::OpenLazygit,
-                label: "Open lazygit".into(),
+                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Popup),
+                label: format!("Run {diff} diff (popup)"),
+                shortcut: "",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
+                label: format!("Run {diff} diff (new pane)"),
+                shortcut: "Ctrl+E",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
+                label: format!("Run {diff} diff (new tab)"),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                label: format!("Open {git_ui}"),
                 shortcut: "Ctrl+G",
                 icon: "🌿",
                 is_default: false,
@@ -472,6 +590,11 @@ pub fn execute_action(
     item: &LauncherItem,
     action: ActionKind,
 ) -> Result<ExecOutcome> {
+    let editor = &ctx.config.tools.editor;
+    let diff = &ctx.config.tools.diff_tool;
+    let git_ui = &ctx.config.tools.git_ui;
+    let browser = &ctx.config.tools.file_browser;
+
     match action {
         ActionKind::PasteToPane => {
             if let Some(pane_id) = &ctx.caller_pane_id
@@ -481,45 +604,17 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::OpenFreshNewPaneRight => {
+        ActionKind::OpenEditorIn(target) => {
             if let Some(path) = file_or_dir_path(item) {
                 let dir = path.parent().unwrap_or(&ctx.cwd);
-                let new_pane =
-                    ctx.client
-                        .pane_split(ctx.caller_pane_id.as_deref(), "right", dir)?;
-                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
-                ctx.client.pane_run(&new_pane, &cmd)?;
+                let cmd = format!("{editor} {}", shell_escape(&path.to_string_lossy()));
+                return launch_command_at(ctx, target, dir, &cmd);
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::OpenFreshNewPaneDown => {
-            if let Some(path) = file_or_dir_path(item) {
-                let dir = path.parent().unwrap_or(&ctx.cwd);
-                let new_pane =
-                    ctx.client
-                        .pane_split(ctx.caller_pane_id.as_deref(), "down", dir)?;
-                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
-                ctx.client.pane_run(&new_pane, &cmd)?;
-            }
-            Ok(ExecOutcome::CloseLauncher)
-        }
-        ActionKind::OpenFreshNewTab => {
-            if let Some(path) = file_or_dir_path(item) {
-                let dir = path.parent().unwrap_or(&ctx.cwd);
-                let new_pane = ctx
-                    .client
-                    .tab_create(ctx.caller_workspace_id.as_deref(), dir)?;
-                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
-                ctx.client.pane_run(&new_pane, &cmd)?;
-            }
-            Ok(ExecOutcome::CloseLauncher)
-        }
-        ActionKind::OpenYaziNewPane => {
+        ActionKind::OpenBrowserIn(target) => {
             if let Some(dir) = dir_path(item, &ctx.cwd) {
-                let new_pane =
-                    ctx.client
-                        .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
-                ctx.client.pane_run(&new_pane, "yazi")?;
+                return launch_command_at(ctx, target, &dir, browser);
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -538,6 +633,16 @@ pub fn execute_action(
         ActionKind::CreateWorkspaceInDir => {
             if let Some(dir) = dir_path(item, &ctx.cwd) {
                 ctx.client.workspace_create(&dir)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::NewPaneInDir => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                let new_pane = create_pane_for_launch(ctx, &dir)?;
+                if dir != ctx.cwd {
+                    ctx.client
+                        .pane_run(&new_pane, &format!("cd {}", shell_escape(&dir.to_string_lossy())))?;
+                }
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -647,13 +752,14 @@ pub fn execute_action(
                 } else if let Some(cmd) = shell_command {
                     let expanded = expand_env_vars(cmd);
                     if command_type == "popup" {
-                        return Ok(ExecOutcome::RunInCurrentTerminal(expanded));
-                    } else if command_type == "pane" {
-                        let new_pane = ctx.client.pane_split(
-                            ctx.caller_pane_id.as_deref(),
-                            "right",
+                        return launch_command_at(
+                            ctx,
+                            ctx.config.launch.popup_commands_target,
                             &ctx.cwd,
-                        )?;
+                            &expanded,
+                        );
+                    } else if command_type == "pane" {
+                        let new_pane = create_pane_for_launch(ctx, &ctx.cwd)?;
                         ctx.client.pane_run(&new_pane, &format!("{expanded}; exit"))?;
                     } else {
                         let _ = Command::new("sh")
@@ -665,6 +771,17 @@ pub fn execute_action(
                             .spawn();
                     }
                 }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::RunPopupCommandIn(target) => {
+            if let ItemPayload::Command {
+                shell_command: Some(cmd),
+                ..
+            } = &item.payload
+            {
+                let expanded = expand_env_vars(cmd);
+                return launch_command_at(ctx, target, &ctx.cwd, &expanded);
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -694,9 +811,7 @@ pub fn execute_action(
                 ItemPayload::HistoryCmd { command } => command.clone(),
                 _ => return Ok(ExecOutcome::CloseLauncher),
             };
-            let new_pane =
-                ctx.client
-                    .pane_split(ctx.caller_pane_id.as_deref(), "right", &ctx.cwd)?;
+            let new_pane = create_pane_for_launch(ctx, &ctx.cwd)?;
             ctx.client.pane_run(&new_pane, &cmd_text)?;
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -725,7 +840,7 @@ pub fn execute_action(
             Ok(ExecOutcome::CloseLauncher)
         }
         ActionKind::CheckoutBranch => {
-            if let ItemPayload::GitBranch { name, git_root, .. } = &item.payload {
+            if let ItemPayload::GitBranch { name, git_root } = &item.payload {
                 let _ = Command::new("git")
                     .args(["checkout", name])
                     .current_dir(git_root)
@@ -733,15 +848,11 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::OpenLazygit => {
+        ActionKind::OpenLazygitIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            let new_pane = ctx
-                .client
-                .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
-            ctx.client.pane_run(&new_pane, "lazygit")?;
-            Ok(ExecOutcome::CloseLauncher)
+            launch_command_at(ctx, target, &dir, git_ui)
         }
-        ActionKind::OpenHunkFileDiff => {
+        ActionKind::OpenHunkFileDiffIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
             let cmd = if let ItemPayload::GitFile {
                 rel_path,
@@ -750,60 +861,49 @@ pub fn execute_action(
                 ..
             } = &item.payload
             {
-                let escaped_dir = shell_escape(&dir.to_string_lossy());
                 let escaped_file = shell_escape(rel_path);
                 if *staged {
-                    format!("cd {escaped_dir} && hunk diff --staged -- {escaped_file}")
+                    format!("{diff} diff --staged -- {escaped_file}")
                 } else if status_code == "??" {
-                    format!("cd {escaped_dir} && hunk open {escaped_file}")
+                    format!("{diff} open {escaped_file}")
                 } else {
-                    format!("cd {escaped_dir} && hunk diff -- {escaped_file}")
+                    format!("{diff} diff -- {escaped_file}")
                 }
             } else {
-                format!("cd {} && hunk diff", shell_escape(&dir.to_string_lossy()))
+                format!("{diff} diff")
             };
-            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
+            launch_command_at(ctx, target, &dir, &cmd)
         }
-        ActionKind::OpenHunkStagedDiff => {
+        ActionKind::OpenHunkStagedDiffIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            Ok(ExecOutcome::RunInCurrentTerminal(format!(
-                "cd {} && hunk diff --staged",
-                shell_escape(&dir.to_string_lossy())
-            )))
+            launch_command_at(ctx, target, &dir, &format!("{diff} diff --staged"))
         }
-        ActionKind::OpenHunkWorkingDiff => {
+        ActionKind::OpenHunkWorkingDiffIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            Ok(ExecOutcome::RunInCurrentTerminal(format!(
-                "cd {} && hunk diff",
-                shell_escape(&dir.to_string_lossy())
-            )))
+            launch_command_at(ctx, target, &dir, &format!("{diff} diff"))
         }
-        ActionKind::CompareWithHunk => {
+        ActionKind::CompareWithHunkIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            let escaped_dir = shell_escape(&dir.to_string_lossy());
             let cmd = match &item.payload {
                 ItemPayload::GitBranch { name, .. } => {
-                    format!("cd {escaped_dir} && hunk diff {}", shell_escape(name))
+                    format!("{diff} diff {}", shell_escape(name))
                 }
                 ItemPayload::GitCommit { hash, .. } => {
-                    format!("cd {escaped_dir} && hunk diff {}", shell_escape(hash))
+                    format!("{diff} diff {}", shell_escape(hash))
                 }
-                ItemPayload::GitDiffExpr { expr, .. } => {
-                    format!("cd {escaped_dir} && hunk diff {expr}")
-                }
-                _ => format!("cd {escaped_dir} && hunk diff"),
+                ItemPayload::GitDiffExpr { expr, .. } => format!("{diff} diff {expr}"),
+                _ => format!("{diff} diff"),
             };
-            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
+            launch_command_at(ctx, target, &dir, &cmd)
         }
-        ActionKind::OpenHunkCommitShow => {
+        ActionKind::OpenHunkCommitShowIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            let escaped_dir = shell_escape(&dir.to_string_lossy());
             let cmd = if let ItemPayload::GitCommit { hash, .. } = &item.payload {
-                format!("cd {escaped_dir} && hunk show {}", shell_escape(hash))
+                format!("{diff} show {}", shell_escape(hash))
             } else {
-                format!("cd {escaped_dir} && hunk show")
+                format!("{diff} show")
             };
-            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
+            launch_command_at(ctx, target, &dir, &cmd)
         }
         ActionKind::PasteGitValue => {
             if let Some(pane_id) = &ctx.caller_pane_id {
@@ -817,6 +917,84 @@ pub fn execute_action(
                 }
             }
             Ok(ExecOutcome::CloseLauncher)
+        }
+    }
+}
+
+/// Launch `cmd` in `cwd` using the specified [`LaunchTarget`].
+pub fn launch_command_at(
+    ctx: &AppContext,
+    target: LaunchTarget,
+    cwd: &Path,
+    cmd: &str,
+) -> Result<ExecOutcome> {
+    let escaped_dir = shell_escape(&cwd.to_string_lossy());
+    match target {
+        LaunchTarget::Popup => Ok(ExecOutcome::RunInCurrentTerminal(format!(
+            "cd {escaped_dir} && {cmd}"
+        ))),
+        LaunchTarget::Pane => {
+            let new_pane = create_pane_for_launch(ctx, cwd)?;
+            let full = format!("cd {escaped_dir} && {cmd}");
+            ctx.client.pane_run(&new_pane, &full)?;
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        LaunchTarget::Tab => {
+            let new_pane = ctx
+                .client
+                .tab_create(ctx.caller_workspace_id.as_deref(), cwd)?;
+            ctx.client.pane_run(&new_pane, cmd)?;
+            Ok(ExecOutcome::CloseLauncher)
+        }
+    }
+}
+
+/// Create a pane respecting `cfg.effective_pane_strategy()` (`tilish` vs `split_right`/`split_down`).
+pub fn create_pane_for_launch(ctx: &AppContext, cwd: &Path) -> Result<String> {
+    match ctx.config.effective_pane_strategy() {
+        PaneStrategy::Tilish | PaneStrategy::Auto => {
+            let before: HashSet<String> = ctx
+                .client
+                .session_snapshot()
+                .map(|s| {
+                    s.panes
+                        .into_iter()
+                        .chain(s.agents)
+                        .map(|p| p.pane_id)
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let mut parts = ctx.config.layout.tilish_action.splitn(2, '.');
+            let plugin_id = parts.next().unwrap_or("herdr-tilish");
+            let action_id = parts.next().unwrap_or("new-pane");
+            if ctx.client.plugin_action_invoke(plugin_id, action_id).is_ok()
+                && let Ok(snap) = ctx.client.session_snapshot()
+            {
+                if let Some(new_id) = snap
+                    .panes
+                    .iter()
+                    .chain(snap.agents.iter())
+                    .map(|p| &p.pane_id)
+                    .find(|id| !before.contains(*id))
+                {
+                    return Ok(new_id.clone());
+                }
+                if let Some(fid) = snap.focused_pane_id {
+                    return Ok(fid);
+                }
+            }
+            // Fallback to normal split if tilish plugin is unavailable
+            ctx.client
+                .pane_split(ctx.caller_pane_id.as_deref(), "right", cwd)
+        }
+        PaneStrategy::SplitRight => {
+            ctx.client
+                .pane_split(ctx.caller_pane_id.as_deref(), "right", cwd)
+        }
+        PaneStrategy::SplitDown => {
+            ctx.client
+                .pane_split(ctx.caller_pane_id.as_deref(), "down", cwd)
         }
     }
 }
@@ -874,7 +1052,6 @@ pub fn execute_batch_default(ctx: &AppContext, items: &[&LauncherItem]) -> Resul
         return Ok(ExecOutcome::CloseLauncher);
     }
 
-    // Batch close panes/tabs if marked items are panes or tabs
     for item in items {
         match &item.payload {
             ItemPayload::Pane { pane_id, .. } => {
@@ -912,8 +1089,9 @@ pub fn batch_hunk_diff_command(ctx: &AppContext, items: &[&LauncherItem]) -> Opt
         return None;
     }
     Some(format!(
-        "cd {} && hunk diff -- {}",
+        "cd {} && {} diff -- {}",
         shell_escape(&root.to_string_lossy()),
+        ctx.config.tools.diff_tool,
         files.join(" ")
     ))
 }
@@ -1000,6 +1178,7 @@ fn copy_to_clipboard(text: &str) {
             return;
         }
     }
+    let _ = anyhow!("clipboard copy failed");
 }
 
 #[cfg(test)]
@@ -1012,6 +1191,7 @@ mod tests {
     fn test_ctx(is_agent_pane: bool) -> AppContext {
         AppContext {
             client: HerdrClient::from_env(),
+            config: LauncherConfig::default(),
             caller_pane_id: Some("w1:p1".into()),
             caller_workspace_id: Some("w1".into()),
             cwd: PathBuf::from("/repo"),
@@ -1080,7 +1260,7 @@ mod tests {
         let outcome = execute_action(&ctx, &item, ActionKind::RunCommand).unwrap();
         assert_eq!(
             outcome,
-            ExecOutcome::RunInCurrentTerminal("echo hi".to_string())
+            ExecOutcome::RunInCurrentTerminal("cd /repo && echo hi".to_string())
         );
     }
 
@@ -1098,7 +1278,12 @@ mod tests {
             },
         );
         assert_eq!(
-            execute_action(&ctx, &staged, ActionKind::OpenHunkFileDiff).unwrap(),
+            execute_action(
+                &ctx,
+                &staged,
+                ActionKind::OpenHunkFileDiffIn(LaunchTarget::Popup)
+            )
+            .unwrap(),
             ExecOutcome::RunInCurrentTerminal(
                 "cd /repo && hunk diff --staged -- src/main.rs".into()
             )
@@ -1112,7 +1297,12 @@ mod tests {
             },
         );
         assert_eq!(
-            execute_action(&ctx, &branch, ActionKind::CompareWithHunk).unwrap(),
+            execute_action(
+                &ctx,
+                &branch,
+                ActionKind::CompareWithHunkIn(LaunchTarget::Popup)
+            )
+            .unwrap(),
             ExecOutcome::RunInCurrentTerminal("cd /repo && hunk diff main".into())
         );
     }
@@ -1155,8 +1345,29 @@ mod tests {
             },
         );
         assert_eq!(
-            execute_action(&ctx, &expr_item, ActionKind::CompareWithHunk).unwrap(),
+            execute_action(
+                &ctx,
+                &expr_item,
+                ActionKind::CompareWithHunkIn(LaunchTarget::Popup)
+            )
+            .unwrap(),
             ExecOutcome::RunInCurrentTerminal("cd /repo && hunk diff HEAD..main -- src/".into())
         );
+    }
+
+    #[test]
+    fn tilish_dir_actions_collapse_splits_into_single_new_pane() {
+        let mut cfg = LauncherConfig::default();
+        cfg.layout.pane_strategy = PaneStrategy::Tilish;
+        let dir = make_item(
+            ItemKind::Dir,
+            ItemPayload::Dir {
+                path: PathBuf::from("/repo/src"),
+                display_path: "src".into(),
+            },
+        );
+        let actions = actions_for_item(&dir, &cfg);
+        assert!(actions.iter().any(|a| a.kind == ActionKind::NewPaneInDir));
+        assert!(!actions.iter().any(|a| a.kind == ActionKind::SplitPaneRightInDir));
     }
 }

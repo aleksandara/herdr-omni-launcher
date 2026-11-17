@@ -26,7 +26,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     match &item.payload {
         ItemPayload::File { path, display_path } => PreviewContent {
             title: display_path.clone(),
-            lines: preview_file(path, None),
+            lines: preview_file(path, None, ctx.config.features.bat_preview),
             tail_to_bottom: false,
             highlight_line: None,
         },
@@ -39,7 +39,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             let highlight_idx = line_num.saturating_sub(start);
             PreviewContent {
                 title: format!("{rel_path}:{line_num}"),
-                lines: preview_file(path, Some(*line_num)),
+                lines: preview_file(path, Some(*line_num), ctx.config.features.bat_preview),
                 tail_to_bottom: false,
                 highlight_line: Some(highlight_idx),
             }
@@ -190,7 +190,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                     &["diff", "--cached", "--color=always", "--", rel_path],
                 )
             } else if status_code == "??" {
-                preview_file(path, None)
+                preview_file(path, None, ctx.config.features.bat_preview)
             } else {
                 run_git_preview(git_root, &["diff", "--color=always", "--", rel_path])
             };
@@ -198,7 +198,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: format!("{rel_path} [{label}:{status_code}]"),
                 lines: if lines.is_empty() {
-                    preview_file(path, None)
+                    preview_file(path, None, ctx.config.features.bat_preview)
                 } else {
                     lines
                 },
@@ -282,7 +282,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     }
 }
 
-fn preview_file(path: &Path, highlight_line: Option<usize>) -> Vec<Line<'static>> {
+fn preview_file(
+    path: &Path,
+    highlight_line: Option<usize>,
+    use_bat: bool,
+) -> Vec<Line<'static>> {
     let Ok(mut file) = File::open(path) else {
         return vec![Line::from(format!("Cannot open {}", path.display()))];
     };
@@ -310,7 +314,8 @@ fn preview_file(path: &Path, highlight_line: Option<usize>) -> Vec<Line<'static>
         range,
     ];
 
-    if let Ok(out) = Command::new("bat")
+    if use_bat
+        && let Ok(out) = Command::new("bat")
         .args(&bat_args)
         .arg(path)
         .env(

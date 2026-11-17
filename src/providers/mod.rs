@@ -39,7 +39,13 @@ pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
         let h_cmds = s.spawn(|| commands::load_commands(ctx));
         let h_git_st = s.spawn(|| git::load_git(ctx, GitSubMode::Status));
         let h_git_br = s.spawn(|| git::load_git(ctx, GitSubMode::Branches));
-        let h_zox = s.spawn(|| files::load_files(ctx, FileSubMode::Zoxide));
+        let h_zox = s.spawn(|| {
+            if ctx.config.features.zoxide {
+                files::load_files(ctx, FileSubMode::Zoxide)
+            } else {
+                Vec::new()
+            }
+        });
         let h_files = s.spawn(|| files::load_files(ctx, FileSubMode::Files));
 
         let mut out = Vec::new();

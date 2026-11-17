@@ -37,7 +37,9 @@ pub struct UiRegions {
 pub struct UiState<'a> {
     pub theme: &'a Theme,
     pub active_tab: TabId,
+    pub enabled_tabs: &'a [TabId],
     pub file_mode: FileSubMode,
+    pub enabled_file_modes: &'a [FileSubMode],
     pub git_mode: GitSubMode,
     pub scope_filter: ScopeFilter,
     pub query: &'a str,
@@ -117,7 +119,7 @@ fn render_tab_bar(
     let mut spans = Vec::new();
     let mut x = area.x;
 
-    for tab in TabId::ALL {
+    for &tab in state.enabled_tabs {
         let active = tab == state.active_tab;
         let text = format!(" {} {} ", tab.icon(), tab.label());
         let width = text.chars().count() as u16;
@@ -182,7 +184,7 @@ fn render_sub_bar(
 
     match state.active_tab {
         TabId::Files => {
-            for mode in FileSubMode::ALL {
+            for &mode in state.enabled_file_modes {
                 let active = mode == state.file_mode;
                 let text = format!(" {} {} ", mode.label(), mode.shortcut_hint());
                 let width = text.chars().count() as u16;
@@ -805,7 +807,9 @@ mod tests {
         let state = UiState {
             theme: &theme,
             active_tab: TabId::Files,
+            enabled_tabs: &TabId::ALL,
             file_mode: FileSubMode::Files,
+            enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
             scope_filter: ScopeFilter::None,
             query: "",

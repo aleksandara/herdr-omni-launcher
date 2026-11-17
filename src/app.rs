@@ -3,6 +3,7 @@
 use crate::actions::{
     ExecOutcome, actions_for_item, batch_hunk_diff_command, execute_action, execute_batch_default,
 };
+use crate::config::LaunchTarget;
 use crate::fuzzy::FuzzyEngine;
 use crate::model::{
     ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemKind, ItemPayload,
@@ -208,10 +209,14 @@ impl App {
             if self.needs_redraw {
                 let dynamic_status = self.active_footer_prompt();
                 let status_ref = dynamic_status.as_deref().or(self.status_message.as_deref());
+                let enabled_tabs = TabId::enabled_tabs(&self.ctx.config);
+                let enabled_file_modes = FileSubMode::enabled_modes(&self.ctx.config);
                 let state = UiState {
                     theme: &self.theme,
                     active_tab: self.active_tab,
+                    enabled_tabs: &enabled_tabs,
                     file_mode: self.file_mode,
+                    enabled_file_modes: &enabled_file_modes,
                     git_mode: self.git_mode,
                     scope_filter: self.scope_filter,
                     query: &self.query,
@@ -445,7 +450,11 @@ impl App {
                 self.fuzzy
                     .score_compiled(compiled.as_ref(), &item.title, &item.search_extra)
             {
-                let mru_boost = i64::from(self.mru.boost(&item.id));
+                let mru_boost = if self.ctx.config.features.mru_ranking {
+                    i64::from(self.mru.boost(&item.id))
+                } else {
+                    0
+                };
                 let rank = if query_active {
                     i64::from(m.score) + i64::from(item.score_boost) + mru_boost
                 } else {
@@ -645,7 +654,7 @@ impl App {
                 }
                 // Quick action shortcuts
                 KeyCode::Char('e') => {
-                    self.run_quick_action(ActionKind::OpenFreshNewPaneRight);
+                    self.run_quick_action(ActionKind::OpenEditorIn(LaunchTarget::Pane));
                     return;
                 }
                 KeyCode::Char('t') => {
@@ -680,8 +689,8 @@ impl App {
                     self.marked_ids.clear();
                 }
             }
-            KeyCode::Tab => self.switch_tab(self.active_tab.next()),
-            KeyCode::BackTab => self.switch_tab(self.active_tab.prev()),
+            KeyCode::Tab => self.switch_tab(self.active_tab.next_enabled(&self.ctx.config)),
+            KeyCode::BackTab => self.switch_tab(self.active_tab.prev_enabled(&self.ctx.config)),
             KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.toggle_mark_and_advance(-1);
             }
@@ -931,7 +940,7 @@ impl App {
         let Some(item) = self.selected_item() else {
             return;
         };
-        self.all_actions = actions_for_item(item);
+        self.all_actions = actions_for_item(item, &self.ctx.config);
         self.action_query.clear();
         self.filtered_actions = self.all_actions.clone();
         self.action_selected = 0;
@@ -990,7 +999,7 @@ impl App {
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
-        let default_kind = actions_for_item(&item)
+        let default_kind = actions_for_item(&item, &self.ctx.config)
             .into_iter()
             .find(|a| a.is_default)
             .map(|a| a.kind);
@@ -1003,13 +1012,24 @@ impl App {
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
-        // Smart mapping for quick shortcuts based on item payload
         let resolved = match (kind, &item.payload) {
-            (ActionKind::CreateTabInDir, ItemPayload::File { .. }) => ActionKind::OpenFreshNewTab,
-            (ActionKind::OpenFreshNewPaneRight, ItemPayload::Dir { .. }) => {
-                ActionKind::OpenYaziNewPane
+            (
+                ActionKind::CreateTabInDir,
+                ItemPayload::File { .. } | ItemPayload::SearchMatch { .. },
+            ) => ActionKind::OpenEditorIn(LaunchTarget::Tab),
+            (ActionKind::CreateTabInDir, ItemPayload::GitFile { .. }) => {
+                ActionKind::OpenHunkFileDiffIn(LaunchTarget::Tab)
             }
-            (ActionKind::OpenFreshNewPaneRight, ItemPayload::Command { .. }) => {
+            (ActionKind::CreateTabInDir, ItemPayload::GitBranch { .. }) => {
+                ActionKind::CompareWithHunkIn(LaunchTarget::Tab)
+            }
+            (ActionKind::CreateTabInDir, ItemPayload::GitCommit { .. }) => {
+                ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab)
+            }
+            (ActionKind::OpenEditorIn(_), ItemPayload::Dir { .. }) => {
+                ActionKind::OpenBrowserIn(LaunchTarget::Pane)
+            }
+            (ActionKind::OpenEditorIn(_), ItemPayload::Command { .. }) => {
                 ActionKind::RunCommandInNewPane
             }
             _ => kind,
@@ -1051,7 +1071,9 @@ impl App {
                 _ => {}
             }
         }
-        self.mru.record(&item.id);
+        if self.ctx.config.features.mru_ranking {
+            self.mru.record(&item.id);
+        }
         match execute_action(&self.ctx, &item, kind) {
             Ok(ExecOutcome::CloseLauncher) => self.should_quit = true,
             Ok(ExecOutcome::RunInCurrentTerminal(cmd)) => {
