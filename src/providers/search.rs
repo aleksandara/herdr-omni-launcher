@@ -21,8 +21,13 @@ pub fn parse_search_query(raw: &str) -> (&str, Option<&str>) {
 }
 
 /// Run `rg --vimgrep --smart-case` (or pure-Rust fallback) for `query` in `ctx.cwd` (or `ctx.git_root`).
+/// When `query` begins with `%`, searches live Herdr pane scrollback outputs instead.
 #[must_use]
 pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
+    let trimmed = query.trim_start();
+    if let Some(pane_query) = trimmed.strip_prefix('%') {
+        return search_pane_outputs(ctx, pane_query.trim());
+    }
     if !ctx.config.features.ripgrep_search {
         return Vec::new();
     }
@@ -195,6 +200,96 @@ pub fn parse_vimgrep_output(base_dir: &Path, text: &str) -> Vec<LauncherItem> {
     items
 }
 
+fn search_pane_outputs(ctx: &AppContext, pattern: &str) -> Vec<LauncherItem> {
+    if pattern.len() < 2 {
+        return Vec::new();
+    }
+    let Ok(snap) = ctx.client.session_snapshot() else {
+        return Vec::new();
+    };
+    let needle = pattern.to_ascii_lowercase();
+    let mut items = Vec::new();
+    for agent in snap.panes.iter().chain(snap.agents.iter()) {
+        if items.len() >= MAX_MATCHES {
+            break;
+        }
+        let Ok(raw) = ctx.client.pane_read(&agent.pane_id, 400) else {
+            continue;
+        };
+        let label = if !agent.title.is_empty() {
+            agent.title.clone()
+        } else if !agent.name.is_empty() {
+            agent.name.clone()
+        } else if !agent.label.is_empty() {
+            agent.label.clone()
+        } else {
+            agent.pane_id.clone()
+        };
+        let cwd = if agent.cwd.is_empty() {
+            ctx.cwd.clone()
+        } else {
+            std::path::PathBuf::from(&agent.cwd)
+        };
+        parse_pane_output_matches(
+            &agent.pane_id,
+            &agent.workspace_id,
+            &cwd,
+            &label,
+            &raw,
+            &needle,
+            &mut items,
+        );
+    }
+    items
+}
+
+pub fn parse_pane_output_matches(
+    pane_id: &str,
+    workspace_id: &str,
+    cwd: &Path,
+    label: &str,
+    output: &str,
+    needle: &str,
+    out: &mut Vec<LauncherItem>,
+) {
+    let clean_lines = crate::ansi::parse_ansi_lines(output);
+    for (idx, line) in clean_lines.iter().enumerate() {
+        if out.len() >= MAX_MATCHES {
+            break;
+        }
+        let line_str = line.to_string();
+        let trimmed = line_str.trim();
+        if trimmed.is_empty() || !trimmed.to_ascii_lowercase().contains(needle) {
+            continue;
+        }
+        let line_num = idx + 1;
+        out.push(LauncherItem {
+            id: format!("pane_grep:{pane_id}:{line_num}"),
+            kind: ItemKind::Pane,
+            title: format!("[{pane_id}] {trimmed}"),
+            subtitle: format!("{label} · L{line_num}"),
+            meta: pane_id.to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Accent,
+            icon: "◫".to_string(),
+            icon_color: None,
+            search_extra: format!("{pane_id} {label} {trimmed}"),
+            score_boost: 0,
+            payload: ItemPayload::Pane {
+                pane_id: pane_id.to_string(),
+                workspace_id: workspace_id.to_string(),
+                cwd: cwd.to_path_buf(),
+            },
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +313,22 @@ mod tests {
             parse_search_query("Theme::load -- *.rs"),
             ("Theme::load", Some("*.rs"))
         );
+    }
+
+    #[test]
+    fn searches_pane_scrollback_matches() {
+        let mut out = Vec::new();
+        parse_pane_output_matches(
+            "w1:p2",
+            "w1",
+            Path::new("/repo"),
+            "claude",
+            "ok\n\x1b[31merror[E0308]: mismatched types\x1b[0m\ndone\n",
+            "error",
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].title, "[w1:p2] error[E0308]: mismatched types");
+        assert_eq!(out[0].subtitle, "claude · L2");
     }
 }

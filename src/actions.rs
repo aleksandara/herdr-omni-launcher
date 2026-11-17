@@ -643,6 +643,89 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::GitStash { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::ApplyStash,
+                label: "Apply stash".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PopStash,
+                label: "Pop stash".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::DropStash,
+                label: "Drop stash".into(),
+                shortcut: "Ctrl+X",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteGitValue,
+                label: "Paste stash ref into pane".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Port { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenPortUrl,
+                label: "Open http://localhost:<port> in browser".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPortOrUrl,
+                label: "Copy localhost URL".into(),
+                shortcut: "Ctrl+Y",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::KillPortProcess { force: false },
+                label: "Kill process (SIGTERM)".into(),
+                shortcut: "Ctrl+X",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::KillPortProcess { force: true },
+                label: "Force kill process (SIGKILL)".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Session { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::AttachSession,
+                label: "Attach session in new tab".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::StopSession,
+                label: "Stop session".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::DeleteSession,
+                label: "Delete session".into(),
+                shortcut: "Ctrl+X",
+                icon: "",
+                is_default: false,
+            },
+        ],
     };
 
     let ctx_tag = item_context_tag(item);
@@ -682,13 +765,16 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         ItemPayload::GitFile { .. }
         | ItemPayload::GitBranch { .. }
         | ItemPayload::GitCommit { .. }
+        | ItemPayload::GitStash { .. }
         | ItemPayload::GitDiffExpr { .. } => "git",
-        ItemPayload::Pane { .. } | ItemPayload::Tab { .. } | ItemPayload::Workspace { .. } => {
-            "pane"
-        }
-        ItemPayload::Command { .. } | ItemPayload::HistoryCmd { .. } | ItemPayload::Host { .. } => {
-            "command"
-        }
+        ItemPayload::Pane { .. }
+        | ItemPayload::Tab { .. }
+        | ItemPayload::Workspace { .. }
+        | ItemPayload::Session { .. } => "pane",
+        ItemPayload::Command { .. }
+        | ItemPayload::HistoryCmd { .. }
+        | ItemPayload::Host { .. }
+        | ItemPayload::Port { .. } => "command",
     }
 }
 
@@ -1043,6 +1129,97 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::StayOpen)
         }
+        ActionKind::ApplyStash => {
+            if let ItemPayload::GitStash {
+                reference,
+                git_root,
+                ..
+            } = &item.payload
+            {
+                let _ = Command::new("git")
+                    .args(["stash", "apply", reference])
+                    .current_dir(git_root)
+                    .output();
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::PopStash => {
+            if let ItemPayload::GitStash {
+                reference,
+                git_root,
+                ..
+            } = &item.payload
+            {
+                let _ = Command::new("git")
+                    .args(["stash", "pop", reference])
+                    .current_dir(git_root)
+                    .output();
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::DropStash => {
+            if let ItemPayload::GitStash {
+                reference,
+                git_root,
+                ..
+            } = &item.payload
+            {
+                let _ = Command::new("git")
+                    .args(["stash", "drop", reference])
+                    .current_dir(git_root)
+                    .output();
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::OpenPortUrl => {
+            if let ItemPayload::Port { port, .. } = &item.payload {
+                let url = format!("http://localhost:{port}");
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                let _ = Command::new(opener).arg(&url).spawn();
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CopyPortOrUrl => {
+            if let ItemPayload::Port { port, .. } = &item.payload {
+                copy_to_clipboard(&format!("http://localhost:{port}"));
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::KillPortProcess { force } => {
+            if let ItemPayload::Port { pid, .. } = &item.payload {
+                let sig = if force { "-KILL" } else { "-TERM" };
+                let _ = Command::new("kill").args([sig, pid]).output();
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::AttachSession => {
+            if let ItemPayload::Session { name, .. } = &item.payload {
+                let new_pane = ctx
+                    .client
+                    .tab_create(ctx.caller_workspace_id.as_deref(), &ctx.cwd)?;
+                ctx.client.pane_run(
+                    &new_pane,
+                    &format!("herdr session attach {}", shell_escape(name)),
+                )?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::StopSession => {
+            if let ItemPayload::Session { name, .. } = &item.payload {
+                ctx.client.cli_run(&["session", "stop", name])?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::DeleteSession => {
+            if let ItemPayload::Session { name, .. } = &item.payload {
+                ctx.client.cli_run(&["session", "delete", name])?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
         ActionKind::OpenLazygitIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
             launch_command_at(ctx, target, &dir, git_ui)
@@ -1105,6 +1282,7 @@ pub fn execute_action(
                 let val = match &item.payload {
                     ItemPayload::GitBranch { name, .. } => format!("{name} "),
                     ItemPayload::GitCommit { hash, .. } => format!("{hash} "),
+                    ItemPayload::GitStash { reference, .. } => format!("{reference} "),
                     _ => String::new(),
                 };
                 if !val.is_empty() {
@@ -1392,6 +1570,7 @@ fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::PathBuf {
         ItemPayload::GitFile { git_root, .. }
         | ItemPayload::GitBranch { git_root, .. }
         | ItemPayload::GitCommit { git_root, .. }
+        | ItemPayload::GitStash { git_root, .. }
         | ItemPayload::GitDiffExpr { git_root, .. } => git_root.clone(),
         ItemPayload::GitWorktree { path, .. } => path.clone(),
         _ => fallback.to_path_buf(),
@@ -1825,5 +2004,59 @@ mod tests {
         assert!(wt_actions
             .iter()
             .any(|a| a.kind == ActionKind::RemoveHerdrWorktree));
+    }
+
+    #[test]
+    fn stash_port_and_session_actions_are_registered() {
+        let cfg = LauncherConfig::default();
+        let stash = make_item(
+            ItemKind::GitStash,
+            ItemPayload::GitStash {
+                reference: "stash@{0}".into(),
+                summary: "wip".into(),
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        let stash_actions = actions_for_item(&stash, &cfg);
+        assert!(stash_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::ApplyStash));
+        assert!(stash_actions.iter().any(|a| a.kind == ActionKind::PopStash));
+        assert!(stash_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::DropStash));
+
+        let port = make_item(
+            ItemKind::Port,
+            ItemPayload::Port {
+                port: 3000,
+                pid: "123".into(),
+                process: "node".into(),
+                address: "*:3000".into(),
+            },
+        );
+        let port_actions = actions_for_item(&port, &cfg);
+        assert!(port_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::OpenPortUrl));
+        assert!(port_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::KillPortProcess { force: false }));
+
+        let session = make_item(
+            ItemKind::Session,
+            ItemPayload::Session {
+                name: "work".into(),
+                running: true,
+                is_default: false,
+            },
+        );
+        let session_actions = actions_for_item(&session, &cfg);
+        assert!(session_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::AttachSession));
+        assert!(session_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::StopSession));
     }
 }

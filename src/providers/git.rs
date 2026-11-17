@@ -17,6 +17,7 @@ pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
             GitSubMode::Branches => load_branches(root, &mut items),
             GitSubMode::Worktrees => load_worktrees(root, &mut items),
             GitSubMode::Commits => load_commits(root, &mut items),
+            GitSubMode::Stashes => load_stashes(root, &mut items),
             GitSubMode::All => {}
         }
         return items;
@@ -43,11 +44,17 @@ pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
             load_commits(root, &mut v);
             v
         });
+        let h_sh = s.spawn(|| {
+            let mut v = Vec::new();
+            load_stashes(root, &mut v);
+            v
+        });
 
         let mut items = h_st.join().unwrap_or_default();
         items.extend(h_br.join().unwrap_or_default());
         items.extend(h_wt.join().unwrap_or_default());
         items.extend(h_cm.join().unwrap_or_default());
+        items.extend(h_sh.join().unwrap_or_default());
         items
     })
 }
@@ -345,9 +352,68 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
     flush(cur_path.take(), cur_branch, items);
 }
 
+fn load_stashes(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("git")
+        .args(["stash", "list", "--format=%gd%x09%gs"])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    parse_stash_list(root, &String::from_utf8_lossy(&out.stdout), items);
+}
+
+pub fn parse_stash_list(root: &Path, text: &str, items: &mut Vec<LauncherItem>) {
+    for line in text.lines() {
+        let mut parts = line.splitn(2, '\t');
+        let Some(reference) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let summary = parts.next().map_or("", str::trim);
+        items.push(LauncherItem {
+            id: format!("git_stash:{reference}"),
+            kind: ItemKind::GitStash,
+            title: summary.to_string(),
+            subtitle: reference.to_string(),
+            meta: "stash".to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Idle,
+            icon: "📦".to_string(),
+            icon_color: None,
+            search_extra: format!("stash {reference} {summary}"),
+            score_boost: 10,
+            payload: ItemPayload::GitStash {
+                reference: reference.to_string(),
+                summary: summary.to_string(),
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_git_stash_list_output() {
+        let sample = "stash@{0}\tWIP on main: 1234abc fix bug\nstash@{1}\tOn feat: wip\n";
+        let mut items = Vec::new();
+        parse_stash_list(Path::new("/repo"), sample, &mut items);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "git_stash:stash@{0}");
+        assert_eq!(items[0].subtitle, "stash@{0}");
+        assert_eq!(items[0].title, "WIP on main: 1234abc fix bug");
+    }
 
     #[test]
     fn parses_staged_unstaged_and_untracked_separately() {

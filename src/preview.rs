@@ -66,6 +66,52 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             tail_to_bottom: false,
             highlight_line: None,
         },
+        ItemPayload::Port {
+            port,
+            pid,
+            process,
+            address,
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Port:     {port}")),
+                Line::from(format!("Process:  {process} (pid {pid})")),
+                Line::from(format!("Address:  {address}")),
+                Line::from(format!("URL:      http://localhost:{port}")),
+                Line::default(),
+            ];
+            if let Ok(out) = Command::new("ps").args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,command"]).output()
+                && out.status.success()
+            {
+                for l in String::from_utf8_lossy(&out.stdout).lines() {
+                    lines.push(Line::from(l.to_string()));
+                }
+            }
+            PreviewContent {
+                title: format!(":{port} ({process})"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
+        ItemPayload::Session {
+            name,
+            running,
+            is_default,
+        } => PreviewContent {
+            title: format!("Session: {name}"),
+            lines: vec![
+                Line::from(format!("Name:     {name}")),
+                Line::from(format!(
+                    "State:    {}",
+                    if *running { "running" } else { "stopped" }
+                )),
+                Line::from(format!("Default:  {is_default}")),
+                Line::default(),
+                Line::from("Enter: attach in new tab"),
+            ],
+            tail_to_bottom: false,
+            highlight_line: None,
+        },
         ItemPayload::Dir { path, display_path }
         | ItemPayload::GitWorktree {
             path,
@@ -232,6 +278,19 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         } => PreviewContent {
             title: format!("{hash} · {summary}"),
             lines: run_git_preview(git_root, &["show", "--stat", "--color=always", hash]),
+            tail_to_bottom: false,
+            highlight_line: None,
+        },
+        ItemPayload::GitStash {
+            reference,
+            summary,
+            git_root,
+        } => PreviewContent {
+            title: format!("{reference} · {summary}"),
+            lines: run_git_preview(
+                git_root,
+                &["stash", "show", "-p", "--color=always", reference],
+            ),
             tail_to_bottom: false,
             highlight_line: None,
         },

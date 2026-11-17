@@ -453,6 +453,13 @@ impl App {
     fn refilter(&mut self) {
         let (file_query_part, query_line) = if self.active_tab == TabId::Files {
             parse_file_line_query(&self.query)
+        } else if self.active_tab == TabId::Search {
+            let trimmed = self.query.trim_start();
+            if let Some(rest) = trimmed.strip_prefix('%') {
+                (rest.trim(), None)
+            } else {
+                (crate::providers::search::parse_search_query(&self.query).0, None)
+            }
         } else {
             (self.query.as_str(), None)
         };

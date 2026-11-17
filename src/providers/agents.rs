@@ -33,12 +33,69 @@ const AGENT_VENDORS: &[&str] = &[
     "glm",
 ];
 
-/// Load the indented Workspace -> Tab -> Pane/Agent hierarchy from Herdr's live snapshot.
+/// Load the indented Workspace -> Tab -> Pane/Agent hierarchy from Herdr's live snapshot,
+/// plus named Herdr sessions.
 pub fn load_agents(ctx: &AppContext) -> Vec<LauncherItem> {
-    let Ok(snap) = ctx.client.session_snapshot() else {
-        return Vec::new();
+    let mut items = match ctx.client.session_snapshot() {
+        Ok(snap) => build_tree(&snap),
+        Err(_) => Vec::new(),
     };
-    build_tree(&snap)
+    load_named_sessions(ctx, &mut items);
+    items
+}
+
+fn load_named_sessions(ctx: &AppContext, items: &mut Vec<LauncherItem>) {
+    let Ok(val) = ctx.client.cli_json(&["session", "list", "--json"]) else {
+        return;
+    };
+    parse_herdr_sessions(&val, items);
+}
+
+pub fn parse_herdr_sessions(val: &serde_json::Value, items: &mut Vec<LauncherItem>) {
+    let Some(arr) = val.get("sessions").and_then(|s| s.as_array()) else {
+        return;
+    };
+    for s in arr {
+        let Some(name) = s.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let running = s.get("running").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let is_default = s.get("default").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let state = if running { "running" } else { "stopped" };
+        let badge = if is_default {
+            format!("session · {state} · default")
+        } else {
+            format!("session · {state}")
+        };
+        items.push(LauncherItem {
+            id: format!("session:{name}"),
+            kind: ItemKind::Session,
+            title: format!("Session: {name}"),
+            subtitle: badge.clone(),
+            meta: state.to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some(if running { "●" } else { "○" }),
+            status_tone: if running {
+                StatusTone::Done
+            } else {
+                StatusTone::Muted
+            },
+            icon: "▣".to_string(),
+            icon_color: None,
+            search_extra: format!("session {name} {state}"),
+            score_boost: 0,
+            payload: ItemPayload::Session {
+                name: name.to_string(),
+                running,
+                is_default,
+            },
+        });
+    }
 }
 
 #[must_use]
@@ -551,5 +608,21 @@ mod tests {
         let items = build_tree(&snap);
         assert_eq!(items.len(), 3);
         assert_eq!(items[2].kind, ItemKind::Pane);
+    }
+
+    #[test]
+    fn parses_herdr_sessions_json() {
+        let val = serde_json::json!({
+            "sessions": [
+                {"name": "default", "running": true, "default": true},
+                {"name": "work", "running": false, "default": false}
+            ]
+        });
+        let mut items = Vec::new();
+        parse_herdr_sessions(&val, &mut items);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].kind, ItemKind::Session);
+        assert_eq!(items[0].title, "Session: default");
+        assert_eq!(items[1].meta, "stopped");
     }
 }

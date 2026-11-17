@@ -229,15 +229,17 @@ pub enum GitSubMode {
     Branches,
     Commits,
     Worktrees,
+    Stashes,
 }
 
 impl GitSubMode {
-    pub const ALL: [GitSubMode; 5] = [
+    pub const ALL: [GitSubMode; 6] = [
         GitSubMode::All,
         GitSubMode::Status,
         GitSubMode::Branches,
         GitSubMode::Commits,
         GitSubMode::Worktrees,
+        GitSubMode::Stashes,
     ];
 
     #[must_use]
@@ -248,6 +250,7 @@ impl GitSubMode {
             GitSubMode::Branches => "Branches",
             GitSubMode::Commits => "Commits",
             GitSubMode::Worktrees => "Worktrees",
+            GitSubMode::Stashes => "Stashes",
         }
     }
 
@@ -258,18 +261,20 @@ impl GitSubMode {
             GitSubMode::Status => GitSubMode::Branches,
             GitSubMode::Branches => GitSubMode::Commits,
             GitSubMode::Commits => GitSubMode::Worktrees,
-            GitSubMode::Worktrees => GitSubMode::All,
+            GitSubMode::Worktrees => GitSubMode::Stashes,
+            GitSubMode::Stashes => GitSubMode::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            GitSubMode::All => GitSubMode::Worktrees,
+            GitSubMode::All => GitSubMode::Stashes,
             GitSubMode::Status => GitSubMode::All,
             GitSubMode::Branches => GitSubMode::Status,
             GitSubMode::Commits => GitSubMode::Branches,
             GitSubMode::Worktrees => GitSubMode::Commits,
+            GitSubMode::Stashes => GitSubMode::Worktrees,
         }
     }
 }
@@ -289,10 +294,13 @@ pub enum ItemKind {
     GitBranch,
     GitCommit,
     GitWorktree,
+    GitStash,
     GitDiffExpr,
     SearchMatch,
     HistoryCmd,
     Host,
+    Port,
+    Session,
 }
 
 /// Visual tone for status indicators.
@@ -360,6 +368,11 @@ pub enum ItemPayload {
         path: PathBuf,
         branch: String,
     },
+    GitStash {
+        reference: String,
+        summary: String,
+        git_root: PathBuf,
+    },
     GitDiffExpr {
         expr: String,
         git_root: PathBuf,
@@ -376,6 +389,17 @@ pub enum ItemPayload {
         id: String,
         label: String,
         target: String,
+    },
+    Port {
+        port: u16,
+        pid: String,
+        process: String,
+        address: String,
+    },
+    Session {
+        name: String,
+        running: bool,
+        is_default: bool,
     },
 }
 
@@ -454,6 +478,15 @@ pub enum ActionKind {
     CreateHerdrWorktree,
     OpenHerdrWorktree,
     RemoveHerdrWorktree,
+    ApplyStash,
+    PopStash,
+    DropStash,
+    OpenPortUrl,
+    CopyPortOrUrl,
+    KillPortProcess { force: bool },
+    AttachSession,
+    StopSession,
+    DeleteSession,
     PasteGitValue,
     CustomAction(usize),
 }
