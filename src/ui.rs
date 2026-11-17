@@ -27,6 +27,7 @@ pub struct UiRegions {
     pub git_sub_tabs: Vec<(Rect, GitSubMode)>,
     pub list_area: Rect,
     pub list_scroll_offset: usize,
+    pub preview_area: Rect,
     pub preview_toggle: Rect,
     pub actions_button: Rect,
     pub action_modal_area: Rect,
@@ -53,6 +54,7 @@ pub struct UiState<'a> {
     pub marked_ids: &'a HashSet<String>,
     pub show_preview: bool,
     pub preview: &'a PreviewContent,
+    pub preview_scroll: Option<u16>,
     pub actions_open: bool,
     pub action_query: &'a str,
     pub actions: &'a [ActionEntry],
@@ -318,6 +320,7 @@ fn render_body(
 
     render_list(frame, list_area, state, regions);
     if let Some(p_area) = preview_area {
+        regions.preview_area = p_area;
         render_preview(frame, p_area, state);
     }
 }
@@ -515,23 +518,24 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
 
     let inner_width = area.width.saturating_sub(2).max(1) as usize;
     let inner_height = area.height.saturating_sub(2) as usize;
-    let scroll_y = if state.preview.tail_to_bottom && inner_height > 0 {
-        let visual_rows: usize = state
-            .preview
-            .lines
-            .iter()
-            .map(|l| {
-                let w = l.width();
-                if w == 0 {
-                    1
-                } else {
-                    w.div_ceil(inner_width)
-                }
-            })
-            .sum();
-        visual_rows.saturating_sub(inner_height) as u16
-    } else {
-        0
+    let visual_rows: usize = state
+        .preview
+        .lines
+        .iter()
+        .map(|l| {
+            let w = l.width();
+            if w == 0 {
+                1
+            } else {
+                w.div_ceil(inner_width)
+            }
+        })
+        .sum();
+    let max_scroll = visual_rows.saturating_sub(inner_height) as u16;
+    let scroll_y = match state.preview_scroll {
+        Some(s) => s.min(max_scroll),
+        None if state.preview.tail_to_bottom && inner_height > 0 => max_scroll,
+        None => 0,
     };
 
     let lines: Vec<Line<'static>> = if let Some(hl_idx) = state.preview.highlight_line {
@@ -809,6 +813,7 @@ mod tests {
             marked_ids: &collapsed,
             show_preview: true,
             preview: &preview,
+            preview_scroll: None,
             actions_open: false,
             action_query: "",
             actions: &[],

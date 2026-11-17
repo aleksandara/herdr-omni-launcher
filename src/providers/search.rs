@@ -6,33 +6,52 @@ use std::process::Command;
 
 const MAX_MATCHES: usize = 300;
 
+/// Parse optional `-- <glob>` or `-g <glob>` file filter from a search query.
+#[must_use]
+pub fn parse_search_query(raw: &str) -> (&str, Option<&str>) {
+    if let Some((pattern, glob)) = raw.split_once(" -- ") {
+        let g = glob.trim();
+        return (pattern.trim(), (!g.is_empty()).then_some(g));
+    }
+    if let Some((pattern, glob)) = raw.split_once(" -g ") {
+        let g = glob.trim();
+        return (pattern.trim(), (!g.is_empty()).then_some(g));
+    }
+    (raw.trim(), None)
+}
+
 /// Run `rg --vimgrep --smart-case` (or pure-Rust fallback) for `query` in `ctx.cwd` (or `ctx.git_root`).
 #[must_use]
 pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
     if !ctx.config.features.ripgrep_search {
         return Vec::new();
     }
-    let trimmed = query.trim();
-    if trimmed.len() < 2 {
+    let (pattern, glob_opt) = parse_search_query(query);
+    if pattern.len() < 2 {
         return Vec::new();
     }
     let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
     let grep = ctx.config.tools.grep.as_str();
-    if grep != "native"
-        && let Ok(out) = Command::new(grep)
-            .args(["--vimgrep", "--smart-case", "--max-count", "8", "--", trimmed])
-            .current_dir(root)
-            .output()
-        && (out.status.success() || !out.stdout.is_empty())
-    {
-        return parse_vimgrep_output(root, &String::from_utf8_lossy(&out.stdout));
+    if grep != "native" {
+        let mut args = vec!["--vimgrep", "--smart-case", "--max-count", "8"];
+        if let Some(g) = glob_opt {
+            args.push("-g");
+            args.push(g);
+        }
+        args.push("--");
+        args.push(pattern);
+        if let Ok(out) = Command::new(grep).args(&args).current_dir(root).output()
+            && (out.status.success() || !out.stdout.is_empty())
+        {
+            return parse_vimgrep_output(root, &String::from_utf8_lossy(&out.stdout));
+        }
     }
-    native_grep(root, trimmed)
+    native_grep(root, pattern, glob_opt)
 }
 
 /// Pure-Rust recursive case-insensitive search fallback when `rg` is disabled or unavailable.
 #[must_use]
-pub fn native_grep(base_dir: &Path, query: &str) -> Vec<LauncherItem> {
+pub fn native_grep(base_dir: &Path, query: &str, glob_opt: Option<&str>) -> Vec<LauncherItem> {
     use std::io::Read;
     let needle = query.to_ascii_lowercase();
     let mut items = Vec::new();
@@ -58,6 +77,12 @@ pub fn native_grep(base_dir: &Path, query: &str) -> Vec<LauncherItem> {
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 stack.push(path);
                 continue;
+            }
+            if let Some(g) = glob_opt {
+                let pat = g.trim_start_matches('*');
+                if !pat.is_empty() && !name.ends_with(pat) {
+                    continue;
+                }
             }
             let Ok(meta) = entry.metadata() else {
                 continue;
@@ -187,7 +212,11 @@ mod tests {
     #[test]
     fn native_grep_finds_matches_without_rg() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let items = native_grep(&root, "LauncherConfig");
+        let items = native_grep(&root, "LauncherConfig", Some("*.rs"));
         assert!(!items.is_empty());
+        assert_eq!(
+            parse_search_query("Theme::load -- *.rs"),
+            ("Theme::load", Some("*.rs"))
+        );
     }
 }

@@ -653,7 +653,12 @@ pub fn execute_action(
         ActionKind::OpenEditorIn(target) => {
             if let Some(path) = file_or_dir_path(item) {
                 let dir = path.parent().unwrap_or(&ctx.cwd);
-                let cmd = format!("{editor} {}", shell_escape(&path.to_string_lossy()));
+                let line = match &item.payload {
+                    ItemPayload::SearchMatch { line_num, .. } => Some(*line_num),
+                    ItemPayload::File { .. } => ctx.query_line,
+                    _ => None,
+                };
+                let cmd = editor_open_command(editor, &path, line);
                 return launch_command_at(ctx, target, dir, &cmd);
             }
             Ok(ExecOutcome::CloseLauncher)
@@ -1212,6 +1217,28 @@ fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::PathBuf {
     }
 }
 
+/// Build an editor launch command, jumping to `line` when provided.
+#[must_use]
+pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> String {
+    let escaped = shell_escape(&path.to_string_lossy());
+    let Some(ln) = line else {
+        return format!("{editor} {escaped}");
+    };
+    let bin = Path::new(editor)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(editor)
+        .to_ascii_lowercase();
+    if matches!(bin.as_str(), "vim" | "nvim" | "vi") {
+        format!("{editor} +{ln} {escaped}")
+    } else if matches!(bin.as_str(), "code" | "cursor" | "codium") {
+        format!("{editor} -g {escaped}:{ln}")
+    } else {
+        // `fresh`, `hx`, `zed`, etc. natively support `file:line`
+        format!("{editor} {escaped}:{ln}")
+    }
+}
+
 fn shell_escape(s: &str) -> String {
     if s.chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~' | ':'))
@@ -1276,6 +1303,7 @@ mod tests {
             git_root: Some(PathBuf::from("/repo")),
             home_dir: PathBuf::from("/home/user"),
             is_agent_pane,
+            query_line: None,
         }
     }
 
@@ -1486,6 +1514,24 @@ mod tests {
         assert_eq!(
             outcome,
             ExecOutcome::RunInCurrentTerminal("cd '/repo/my dir' && yazi '/repo/my dir'".into())
+        );
+    }
+
+    #[test]
+    fn editor_open_command_formats_line_flags() {
+        let p = PathBuf::from("/repo/main.rs");
+        assert_eq!(editor_open_command("fresh", &p, None), "fresh /repo/main.rs");
+        assert_eq!(
+            editor_open_command("fresh", &p, Some(42)),
+            "fresh /repo/main.rs:42"
+        );
+        assert_eq!(
+            editor_open_command("nvim", &p, Some(42)),
+            "nvim +42 /repo/main.rs"
+        );
+        assert_eq!(
+            editor_open_command("code", &p, Some(42)),
+            "code -g /repo/main.rs:42"
         );
     }
 }

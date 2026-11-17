@@ -96,6 +96,7 @@ pub struct App {
 
     show_preview: bool,
     preview: PreviewContent,
+    preview_scroll: Option<u16>,
     preview_gen: u64,
     preview_cache: HashMap<String, PreviewContent>,
     preview_tx: Sender<PreviewResult>,
@@ -152,6 +153,7 @@ impl App {
             load_rx,
             show_preview,
             preview: PreviewContent::default(),
+            preview_scroll: None,
             preview_gen: 0,
             preview_cache: HashMap::new(),
             preview_tx,
@@ -234,6 +236,7 @@ impl App {
                     marked_ids: &self.marked_ids,
                     show_preview: self.show_preview,
                     preview: &self.preview,
+                    preview_scroll: self.preview_scroll,
                     actions_open: self.actions_open,
                     action_query: &self.action_query,
                     actions: &self.filtered_actions,
@@ -448,7 +451,13 @@ impl App {
     }
 
     fn refilter(&mut self) {
-        let compiled = FuzzyEngine::compile(&self.query);
+        let (file_query_part, query_line) = if self.active_tab == TabId::Files {
+            parse_file_line_query(&self.query)
+        } else {
+            (self.query.as_str(), None)
+        };
+        self.ctx.query_line = query_line;
+        let compiled = FuzzyEngine::compile(file_query_part);
         let query_active = compiled.is_some();
         let mut scored: Vec<(i64, VisibleRow)> = Vec::new();
 
@@ -561,6 +570,7 @@ impl App {
         if !self.show_preview {
             return;
         }
+        self.preview_scroll = None;
         let Some(item) = self.selected_item().cloned() else {
             self.preview = PreviewContent::default();
             return;
@@ -608,9 +618,11 @@ impl App {
             return;
         }
 
-        // Alt+1..8 jumps to tabs directly
+        // Alt+1..8 jumps to tabs directly; Alt+Up/Down scrolls preview
         if key.modifiers.contains(KeyModifiers::ALT) {
             match key.code {
+                KeyCode::Up => return self.scroll_preview(-4),
+                KeyCode::Down => return self.scroll_preview(4),
                 KeyCode::Char('1') => return self.switch_tab(TabId::All),
                 KeyCode::Char('2') => return self.switch_tab(TabId::Commands),
                 KeyCode::Char('3') => return self.switch_tab(TabId::Agents),
@@ -796,8 +808,20 @@ impl App {
         let row = mouse.row;
 
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.move_selection(-3),
-            MouseEventKind::ScrollDown => self.move_selection(3),
+            MouseEventKind::ScrollUp => {
+                if rect_contains(self.regions.preview_area, col, row) {
+                    self.scroll_preview(-3);
+                } else {
+                    self.move_selection(-3);
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if rect_contains(self.regions.preview_area, col, row) {
+                    self.scroll_preview(3);
+                } else {
+                    self.move_selection(3);
+                }
+            }
             MouseEventKind::Down(MouseButton::Right)
                 if rect_contains(self.regions.list_area, col, row) =>
             {
@@ -956,6 +980,18 @@ impl App {
             );
             self.trigger_preview();
         }
+    }
+
+    fn scroll_preview(&mut self, delta: isize) {
+        let base = self.preview_scroll.unwrap_or_else(|| {
+            if self.preview.tail_to_bottom {
+                self.preview.lines.len().saturating_sub(10) as u16
+            } else {
+                0
+            }
+        });
+        let next = (base as isize + delta).max(0) as u16;
+        self.preview_scroll = Some(next);
     }
 
     fn open_actions_modal(&mut self) {
@@ -1203,6 +1239,19 @@ impl App {
     }
 }
 
+/// Parse an optional `:line` suffix from a Files query (`src/main.rs:42` -> `("src/main.rs", Some(42))`).
+#[must_use]
+pub fn parse_file_line_query(query: &str) -> (&str, Option<usize>) {
+    if let Some((head, tail)) = query.trim().rsplit_once(':')
+        && !head.is_empty()
+        && !tail.is_empty()
+        && let Ok(ln) = tail.parse::<usize>()
+    {
+        return (head, Some(ln));
+    }
+    (query, None)
+}
+
 /// Detect whether a Git tab query looks like a git diff expression (`HEAD..main`, `HEAD~3`, etc.).
 #[must_use]
 pub fn looks_like_git_diff_expr(query: &str) -> bool {
@@ -1292,5 +1341,14 @@ mod tests {
         assert!(looks_like_git_diff_expr("--staged"));
         assert!(looks_like_git_diff_expr("main feature"));
         assert!(!looks_like_git_diff_expr("main"));
+    }
+
+    #[test]
+    fn parses_file_line_suffix() {
+        assert_eq!(
+            parse_file_line_query("src/main.rs:42"),
+            ("src/main.rs", Some(42))
+        );
+        assert_eq!(parse_file_line_query("src/main.rs"), ("src/main.rs", None));
     }
 }

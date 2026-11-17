@@ -538,6 +538,7 @@ pub struct AppContext {
     pub git_root: Option<PathBuf>,
     pub home_dir: PathBuf,
     pub is_agent_pane: bool,
+    pub query_line: Option<usize>,
 }
 
 impl AppContext {
@@ -558,6 +559,7 @@ impl AppContext {
             git_root,
             home_dir,
             is_agent_pane,
+            query_line: None,
         }
     }
 }
