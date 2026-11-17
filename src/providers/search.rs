@@ -69,6 +69,7 @@ pub fn parse_vimgrep_output(base_dir: &Path, text: &str) -> Vec<LauncherItem> {
             status_glyph: None,
             status_tone: StatusTone::Normal,
             icon: "🔎".to_string(),
+            icon_color: None,
             search_extra: trimmed_snippet.to_string(),
             score_boost: 0,
             payload: ItemPayload::SearchMatch {

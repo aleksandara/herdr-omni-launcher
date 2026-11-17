@@ -133,6 +133,7 @@ fn run_fd(
                 StatusTone::Normal
             },
             icon: if is_dir { "📁" } else { "📄" }.to_string(),
+            icon_color: None,
             search_extra: full_path.to_string_lossy().to_string(),
             score_boost: 0,
             payload: if is_dir {
@@ -201,6 +202,7 @@ fn load_zoxide(ctx: &AppContext) -> Vec<LauncherItem> {
                 status_glyph: None,
                 status_tone: StatusTone::Accent,
                 icon: "⚡".to_string(),
+                icon_color: None,
                 search_extra: raw.to_string(),
                 score_boost: (50_i32).saturating_sub(idx as i32).max(0),
                 payload: ItemPayload::Dir {

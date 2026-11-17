@@ -84,6 +84,7 @@ pub fn parse_shell_history(bytes: &[u8]) -> Vec<LauncherItem> {
             status_glyph: None,
             status_tone: StatusTone::Normal,
             icon: "🕘".to_string(),
+            icon_color: None,
             search_extra: trimmed.to_string(),
             score_boost: 0,
             payload: ItemPayload::HistoryCmd {

@@ -439,9 +439,12 @@ fn build_list_item<'a>(
     }
 
     // Item icon
+    let icon_fg = item
+        .icon_color
+        .map_or_else(|| tone_color(item.status_tone, t), |(r, g, b)| Color::Rgb(r, g, b));
     spans.push(Span::styled(
         format!("{} ", item.icon),
-        Style::default().bg(row_bg).fg(tone_color(item.status_tone, t)),
+        Style::default().bg(row_bg).fg(icon_fg),
     ));
 
     // Title with fuzzy-match character highlights

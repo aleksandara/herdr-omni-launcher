@@ -334,6 +334,7 @@ pub struct LauncherItem {
     pub status_glyph: Option<&'static str>,
     pub status_tone: StatusTone,
     pub icon: String,
+    pub icon_color: Option<(u8, u8, u8)>,
     pub search_extra: String,
     pub score_boost: i32,
     pub payload: ItemPayload,

@@ -75,6 +75,7 @@ pub fn parse_machines_json(val: &Value) -> Vec<LauncherItem> {
                     StatusTone::Muted
                 },
                 icon: "🌐".to_string(),
+                icon_color: None,
                 search_extra: format!("{id} {label} {target} {status}"),
                 score_boost: 0,
                 payload: ItemPayload::Host { id, label, target },

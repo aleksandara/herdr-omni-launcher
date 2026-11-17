@@ -1017,6 +1017,7 @@ mod tests {
             status_glyph: None,
             status_tone: StatusTone::Normal,
             icon: String::new(),
+            icon_color: None,
             search_extra: String::new(),
             score_boost: 0,
             payload,

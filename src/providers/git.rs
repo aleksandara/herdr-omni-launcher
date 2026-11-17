@@ -102,6 +102,7 @@ pub fn parse_status_porcelain(root: &Path, text: &str, items: &mut Vec<LauncherI
                 status_glyph: Some("✓"),
                 status_tone: tone,
                 icon: "🟢".to_string(),
+            icon_color: None,
                 search_extra: format!("staged index {code} {rel}"),
                 score_boost: 35,
                 payload: ItemPayload::GitFile {
@@ -149,6 +150,7 @@ pub fn parse_status_porcelain(root: &Path, text: &str, items: &mut Vec<LauncherI
                 status_glyph: Some("●"),
                 status_tone: tone,
                 icon: "📝".to_string(),
+            icon_color: None,
                 search_extra: format!("unstaged working {code} {rel}"),
                 score_boost: 30,
                 payload: ItemPayload::GitFile {
@@ -216,6 +218,7 @@ fn load_branches(root: &Path, items: &mut Vec<LauncherItem>) {
                 StatusTone::Normal
             },
             icon: "🌿".to_string(),
+            icon_color: None,
             search_extra: format!("branch {name} {upstream} {subject}"),
             score_boost: if is_current { 25 } else { 10 },
             payload: ItemPayload::GitBranch {
@@ -263,6 +266,7 @@ fn load_commits(root: &Path, items: &mut Vec<LauncherItem>) {
             status_glyph: None,
             status_tone: StatusTone::Muted,
             icon: "◉".to_string(),
+            icon_color: None,
             search_extra: format!("commit {hash} {author} {summary}"),
             score_boost: 0,
             payload: ItemPayload::GitCommit {
@@ -318,6 +322,7 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
             status_glyph: None,
             status_tone: StatusTone::Accent,
             icon: "🌲".to_string(),
+            icon_color: None,
             search_extra: format!("worktree {b} {}", p.display()),
             score_boost: 15,
             payload: ItemPayload::GitWorktree { path: p, branch: b },

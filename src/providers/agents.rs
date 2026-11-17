@@ -121,6 +121,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 StatusTone::Normal
             },
             icon: "▣".to_string(),
+            icon_color: None,
             search_extra: format!("workspace {} {} {}", ws.workspace_id, inferred_cwd, ws_branch),
             score_boost: if ws_focused { 10 } else { 0 },
             payload: ItemPayload::Workspace {
@@ -167,6 +168,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                     StatusTone::Muted
                 },
                 icon: "▤".to_string(),
+                icon_color: None,
                 search_extra: format!(
                     "tab {} {} {} {}",
                     tab.tab_id,
@@ -192,6 +194,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 let status = pane.agent_status.as_deref().unwrap_or("none");
                 let (glyph, tone, status_word) = status_presentation(status);
                 let icon = agent_icon(pane, has_icon_font);
+                let icon_color = pane.agent_kind_str().and_then(vendor_rgb);
                 let age = format_pane_age(pane);
                 let branch = pane
                     .branch_name()
@@ -213,6 +216,11 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 } else {
                     shorten_home(&pane.cwd)
                 };
+                let folder_name = std::path::Path::new(&pane.cwd)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                let clean_title = clean_agent_title(&pane.display_title(), folder_name);
 
                 let status_boost = match status {
                     "blocked" => 80,
@@ -229,7 +237,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                     } else {
                         ItemKind::Pane
                     },
-                    title: pane.display_title(),
+                    title: clean_title,
                     subtitle,
                     meta: meta_parts.join(" · "),
                     shortcut: None,
@@ -241,6 +249,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                     status_glyph: glyph,
                     status_tone: tone,
                     icon,
+                    icon_color,
                     search_extra: format!(
                         "{} {} {} {} {} {} {}",
                         pane.pane_id,
@@ -297,6 +306,56 @@ fn agent_icon(pane: &PaneInfo, has_font: bool) -> String {
         };
     }
     "▸".to_string()
+}
+
+/// Vendor brand RGB colors matching `herdr-bar`.
+#[must_use]
+pub fn vendor_rgb(kind: &str) -> Option<(u8, u8, u8)> {
+    let lower = kind.to_ascii_lowercase();
+    if lower.contains("claude") {
+        Some((217, 119, 87))
+    } else if lower.contains("codex") || lower.contains("gpt") {
+        Some((16, 163, 127))
+    } else if lower.contains("gemini") || lower.contains("agy") {
+        Some((66, 133, 244))
+    } else if lower.contains("opencode") {
+        Some((56, 189, 248))
+    } else if lower.contains("cursor") {
+        Some((167, 139, 250))
+    } else if lower.contains("kimi") {
+        Some((155, 138, 251))
+    } else {
+        None
+    }
+}
+
+/// Strip noisy agent terminal title prefixes/suffixes (`✳ `, `π - `, `OC | `, ` | folder`).
+#[must_use]
+pub fn clean_agent_title(raw: &str, folder: &str) -> String {
+    let mut s = raw.trim();
+    for prefix in ["✳ ", "π - ", "OC | ", "OmO - "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim();
+        }
+    }
+    if let Some(rest) = s.strip_suffix(" - GitHub Copilot") {
+        s = rest.trim();
+    }
+    if !folder.is_empty() {
+        let pipe_suffix = format!(" | {folder}");
+        if let Some(rest) = s.strip_suffix(&pipe_suffix) {
+            s = rest.trim();
+        }
+        let dash_suffix = format!(" - {folder}");
+        if let Some(rest) = s.strip_suffix(&dash_suffix) {
+            s = rest.trim();
+        }
+    }
+    if s.is_empty() {
+        raw.trim().to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn has_herdr_agent_font() -> bool {
@@ -445,5 +504,21 @@ mod tests {
         assert_eq!(items[1].title, "1 · main");
         assert_eq!(items[2].title, "Launcher");
         assert_eq!(items[2].status_glyph, Some("◐"));
+    }
+
+    #[test]
+    fn cleans_agent_titles_and_assigns_vendor_colors() {
+        assert_eq!(
+            clean_agent_title("✳ Fixing bug | my-repo", "my-repo"),
+            "Fixing bug"
+        );
+        assert_eq!(clean_agent_title("π - Refactor auth", "app"), "Refactor auth");
+        assert_eq!(
+            clean_agent_title("Fix login - GitHub Copilot", "app"),
+            "Fix login"
+        );
+        assert_eq!(vendor_rgb("claude"), Some((217, 119, 87)));
+        assert_eq!(vendor_rgb("codex"), Some((16, 163, 127)));
+        assert_eq!(vendor_rgb("unknown-tool"), None);
     }
 }

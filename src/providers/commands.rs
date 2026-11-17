@@ -146,6 +146,7 @@ fn load_user_commands(items: &mut Vec<LauncherItem>) {
             status_glyph: None,
             status_tone: StatusTone::Accent,
             icon: "⌘".to_string(),
+            icon_color: None,
             search_extra: format!("{title} {command_str}"),
             score_boost: 30,
             payload: ItemPayload::Command {
@@ -219,6 +220,7 @@ fn load_plugin_actions(ctx: &AppContext, items: &mut Vec<LauncherItem>) {
             status_glyph: None,
             status_tone: StatusTone::Normal,
             icon: "⚡".to_string(),
+            icon_color: None,
             search_extra: format!("{plugin_id} {action_id} {desc}"),
             score_boost: 15,
             payload: ItemPayload::Command {
@@ -289,6 +291,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
                 StatusTone::Muted
             },
             icon: "⚙".to_string(),
+            icon_color: None,
             search_extra: format!("{action} {title}"),
             score_boost: if cli_args.is_some() { 5 } else { 0 },
             payload: ItemPayload::Command {
@@ -340,6 +343,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
                 status_glyph: None,
                 status_tone: StatusTone::Normal,
                 icon: "⚙".to_string(),
+                icon_color: None,
                 search_extra: (*action).to_string(),
                 score_boost: 5,
                 payload: ItemPayload::Command {
