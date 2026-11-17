@@ -42,6 +42,7 @@ struct LoadResult {
 
 struct PreviewResult {
     generation: u64,
+    cache_key: Option<String>,
     content: PreviewContent,
 }
 
@@ -69,6 +70,7 @@ pub struct App {
     show_preview: bool,
     preview: PreviewContent,
     preview_gen: u64,
+    preview_cache: HashMap<String, PreviewContent>,
     preview_tx: Sender<PreviewResult>,
     preview_rx: Receiver<PreviewResult>,
 
@@ -80,6 +82,7 @@ pub struct App {
 
     status_message: Option<String>,
     regions: UiRegions,
+    needs_redraw: bool,
     should_quit: bool,
 }
 
@@ -115,6 +118,7 @@ impl App {
             show_preview,
             preview: PreviewContent::default(),
             preview_gen: 0,
+            preview_cache: HashMap::new(),
             preview_tx,
             preview_rx,
             actions_open: false,
@@ -124,6 +128,7 @@ impl App {
             action_selected: 0,
             status_message: None,
             regions: UiRegions::default(),
+            needs_redraw: true,
             should_quit: false,
         };
         app.activate_current_tab();
@@ -157,34 +162,46 @@ impl App {
         while !self.should_quit {
             self.drain_background();
 
-            let state = UiState {
-                theme: &self.theme,
-                active_tab: self.active_tab,
-                file_mode: self.file_mode,
-                git_mode: self.git_mode,
-                query: &self.query,
-                is_loading: self.loading_key == Some(self.current_cache_key()),
-                is_agent_pane: self.ctx.is_agent_pane,
-                items: &self.items,
-                visible: &self.visible,
-                selected: self.selected,
-                scroll_offset: self.scroll_offset,
-                collapsed_keys: &self.collapsed_keys,
-                show_preview: self.show_preview,
-                preview: &self.preview,
-                actions_open: self.actions_open,
-                action_query: &self.action_query,
-                actions: &self.filtered_actions,
-                action_selected: self.action_selected,
-                status_message: self.status_message.as_deref(),
-            };
-            terminal.draw(|f| ui::draw(f, &state, &mut self.regions))?;
-            self.scroll_offset = self.regions.list_scroll_offset;
+            if self.needs_redraw {
+                let state = UiState {
+                    theme: &self.theme,
+                    active_tab: self.active_tab,
+                    file_mode: self.file_mode,
+                    git_mode: self.git_mode,
+                    query: &self.query,
+                    is_loading: self.loading_key == Some(self.current_cache_key()),
+                    is_agent_pane: self.ctx.is_agent_pane,
+                    items: &self.items,
+                    visible: &self.visible,
+                    selected: self.selected,
+                    scroll_offset: self.scroll_offset,
+                    collapsed_keys: &self.collapsed_keys,
+                    show_preview: self.show_preview,
+                    preview: &self.preview,
+                    actions_open: self.actions_open,
+                    action_query: &self.action_query,
+                    actions: &self.filtered_actions,
+                    action_selected: self.action_selected,
+                    status_message: self.status_message.as_deref(),
+                };
+                terminal.draw(|f| ui::draw(f, &state, &mut self.regions))?;
+                self.scroll_offset = self.regions.list_scroll_offset;
+                self.needs_redraw = false;
+            }
 
-            if event::poll(Duration::from_millis(40))? {
+            if event::poll(Duration::from_millis(25))? {
                 match event::read()? {
-                    Event::Key(key) => self.handle_key(key),
-                    Event::Mouse(mouse) => self.handle_mouse(mouse),
+                    Event::Key(key) => {
+                        self.handle_key(key);
+                        self.needs_redraw = true;
+                    }
+                    Event::Mouse(mouse) => {
+                        self.handle_mouse(mouse);
+                        self.needs_redraw = true;
+                    }
+                    Event::Resize(_, _) => {
+                        self.needs_redraw = true;
+                    }
                     _ => {}
                 }
             }
@@ -204,11 +221,16 @@ impl App {
                 self.refilter();
                 self.trigger_preview();
             }
+            self.needs_redraw = true;
         }
 
         while let Ok(prev) = self.preview_rx.try_recv() {
+            if let Some(key) = prev.cache_key {
+                self.preview_cache.insert(key, prev.content.clone());
+            }
             if prev.generation == self.preview_gen {
                 self.preview = prev.content;
+                self.needs_redraw = true;
             }
         }
     }
@@ -253,7 +275,8 @@ impl App {
     }
 
     fn refilter(&mut self) {
-        let query_active = !self.query.trim().is_empty();
+        let compiled = FuzzyEngine::compile(&self.query);
+        let query_active = compiled.is_some();
         let mut scored: Vec<(i64, VisibleRow)> = Vec::new();
 
         for (idx, item) in self.items.iter().enumerate() {
@@ -267,7 +290,10 @@ impl App {
                 continue;
             }
 
-            if let Some(m) = self.fuzzy.score_pair(&self.query, &item.title, &item.search_extra) {
+            if let Some(m) =
+                self.fuzzy
+                    .score_compiled(compiled.as_ref(), &item.title, &item.search_extra)
+            {
                 let rank = if query_active {
                     i64::from(m.score) + i64::from(item.score_boost)
                 } else {
@@ -302,14 +328,21 @@ impl App {
             self.preview = PreviewContent::default();
             return;
         };
+        let cacheable = !matches!(item.payload, ItemPayload::Pane { .. });
+        if cacheable && let Some(cached) = self.preview_cache.get(&item.id) {
+            self.preview = cached.clone();
+            return;
+        }
         self.preview_gen = self.preview_gen.wrapping_add(1);
         let generation = self.preview_gen;
+        let cache_key = cacheable.then(|| item.id.clone());
         let ctx = self.ctx.clone();
         let tx = self.preview_tx.clone();
         std::thread::spawn(move || {
             let content = load_preview(&ctx, &item);
             let _ = tx.send(PreviewResult {
                 generation,
+                cache_key,
                 content,
             });
         });

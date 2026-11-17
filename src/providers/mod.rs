@@ -24,20 +24,28 @@ pub fn load_tab(
     }
 }
 
-/// Unified `All` tab: Agents/Workspaces + Commands + Git + Files (local + Zoxide).
+/// Unified `All` tab: Agents/Workspaces + Commands + Git + Files (local + Zoxide), loaded in parallel.
 #[must_use]
 pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
-    let mut out = Vec::new();
-    // Keep flat indentation in `All` so heterogeneous results align cleanly.
-    for mut item in agents::load_agents(ctx) {
-        item.indent = 0;
-        item.parent_keys.clear();
-        out.push(item);
-    }
-    out.extend(commands::load_commands(ctx));
-    out.extend(git::load_git(ctx, GitSubMode::Status));
-    out.extend(git::load_git(ctx, GitSubMode::Branches));
-    out.extend(files::load_files(ctx, FileSubMode::Zoxide));
-    out.extend(files::load_files(ctx, FileSubMode::Files));
-    out
+    std::thread::scope(|s| {
+        let h_agents = s.spawn(|| agents::load_agents(ctx));
+        let h_cmds = s.spawn(|| commands::load_commands(ctx));
+        let h_git_st = s.spawn(|| git::load_git(ctx, GitSubMode::Status));
+        let h_git_br = s.spawn(|| git::load_git(ctx, GitSubMode::Branches));
+        let h_zox = s.spawn(|| files::load_files(ctx, FileSubMode::Zoxide));
+        let h_files = s.spawn(|| files::load_files(ctx, FileSubMode::Files));
+
+        let mut out = Vec::new();
+        for mut item in h_agents.join().unwrap_or_default() {
+            item.indent = 0;
+            item.parent_keys.clear();
+            out.push(item);
+        }
+        out.extend(h_cmds.join().unwrap_or_default());
+        out.extend(h_git_st.join().unwrap_or_default());
+        out.extend(h_git_br.join().unwrap_or_default());
+        out.extend(h_zox.join().unwrap_or_default());
+        out.extend(h_files.join().unwrap_or_default());
+        out
+    })
 }

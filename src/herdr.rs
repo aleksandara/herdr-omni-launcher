@@ -314,31 +314,39 @@ impl HerdrClient {
         Ok(snap)
     }
 
-    /// Resolve the originating pane ID and its current working directory.
+    /// Resolve the originating pane ID and its current working directory via fast socket snapshot.
     pub fn current_pane_context(&self) -> (Option<String>, PathBuf, bool) {
-        if let Ok(val) = self.cli_json(&["pane", "current", "--current"])
-            .or_else(|_| self.cli_json(&["pane", "current"]))
-        {
-            let pane = val.get("pane").unwrap_or(&val);
-            let pane_id = pane
-                .get("pane_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| self.caller_pane_id.clone());
-            let cwd = pane
-                .get("cwd")
-                .and_then(Value::as_str)
-                .map(PathBuf::from)
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let is_agent = pane_id
+        if let Ok(snap) = self.session_snapshot() {
+            let target_id = self
+                .caller_pane_id
                 .as_deref()
-                .is_some_and(|id| self.is_pane_running_agent(id));
-            return (pane_id, cwd, is_agent);
+                .or(snap.focused_pane_id.as_deref());
+            if let Some(pid) = target_id
+                && let Some(pane) = snap
+                    .panes
+                    .iter()
+                    .chain(snap.agents.iter())
+                    .find(|p| p.pane_id == pid)
+            {
+                let cwd = if !pane.foreground_cwd.is_empty()
+                    && Path::new(&pane.foreground_cwd).is_dir()
+                {
+                    PathBuf::from(&pane.foreground_cwd)
+                } else if !pane.cwd.is_empty() && Path::new(&pane.cwd).is_dir() {
+                    PathBuf::from(&pane.cwd)
+                } else {
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                };
+                return (Some(pane.pane_id.clone()), cwd, pane.is_agent());
+            }
         }
 
         let fallback_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        (self.caller_pane_id.clone(), fallback_cwd, false)
+        let is_agent = self
+            .caller_pane_id
+            .as_deref()
+            .is_some_and(|id| self.is_pane_running_agent(id));
+        (self.caller_pane_id.clone(), fallback_cwd, is_agent)
     }
 
     pub fn is_pane_running_agent(&self, pane_id: &str) -> bool {

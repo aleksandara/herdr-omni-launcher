@@ -4,28 +4,52 @@ use crate::model::{AppContext, GitSubMode, ItemKind, ItemPayload, LauncherItem, 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Load git items for the requested [`GitSubMode`].
+/// Load git items for the requested [`GitSubMode`] in parallel.
 #[must_use]
 pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
     let Some(root) = &ctx.git_root else {
         return Vec::new();
     };
-    let mut items = Vec::new();
-
-    if matches!(mode, GitSubMode::All | GitSubMode::Status) {
-        load_status(root, &mut items);
-    }
-    if matches!(mode, GitSubMode::All | GitSubMode::Branches) {
-        load_branches(root, &mut items);
-    }
-    if matches!(mode, GitSubMode::All | GitSubMode::Worktrees) {
-        load_worktrees(root, &mut items);
-    }
-    if matches!(mode, GitSubMode::All | GitSubMode::Commits) {
-        load_commits(root, &mut items);
+    if mode != GitSubMode::All {
+        let mut items = Vec::new();
+        match mode {
+            GitSubMode::Status => load_status(root, &mut items),
+            GitSubMode::Branches => load_branches(root, &mut items),
+            GitSubMode::Worktrees => load_worktrees(root, &mut items),
+            GitSubMode::Commits => load_commits(root, &mut items),
+            GitSubMode::All => {}
+        }
+        return items;
     }
 
-    items
+    std::thread::scope(|s| {
+        let h_st = s.spawn(|| {
+            let mut v = Vec::new();
+            load_status(root, &mut v);
+            v
+        });
+        let h_br = s.spawn(|| {
+            let mut v = Vec::new();
+            load_branches(root, &mut v);
+            v
+        });
+        let h_wt = s.spawn(|| {
+            let mut v = Vec::new();
+            load_worktrees(root, &mut v);
+            v
+        });
+        let h_cm = s.spawn(|| {
+            let mut v = Vec::new();
+            load_commits(root, &mut v);
+            v
+        });
+
+        let mut items = h_st.join().unwrap_or_default();
+        items.extend(h_br.join().unwrap_or_default());
+        items.extend(h_wt.join().unwrap_or_default());
+        items.extend(h_cm.join().unwrap_or_default());
+        items
+    })
 }
 
 fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {

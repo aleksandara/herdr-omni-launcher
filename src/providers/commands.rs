@@ -60,14 +60,31 @@ impl KeyValue {
     }
 }
 
-/// Load all Herdr internal actions, user commands, and plugin actions.
+/// Load all Herdr internal actions, user commands, and plugin actions in parallel.
 #[must_use]
 pub fn load_commands(ctx: &AppContext) -> Vec<LauncherItem> {
-    let mut items = Vec::new();
-    load_user_commands(&mut items);
-    load_plugin_actions(ctx, &mut items);
-    load_herdr_internal_actions(&mut items);
-    items
+    std::thread::scope(|s| {
+        let h_user = s.spawn(|| {
+            let mut v = Vec::new();
+            load_user_commands(&mut v);
+            v
+        });
+        let h_plugin = s.spawn(|| {
+            let mut v = Vec::new();
+            load_plugin_actions(ctx, &mut v);
+            v
+        });
+        let h_internal = s.spawn(|| {
+            let mut v = Vec::new();
+            load_herdr_internal_actions(&mut v);
+            v
+        });
+
+        let mut items = h_user.join().unwrap_or_default();
+        items.extend(h_plugin.join().unwrap_or_default());
+        items.extend(h_internal.join().unwrap_or_default());
+        items
+    })
 }
 
 #[derive(Default, Deserialize)]

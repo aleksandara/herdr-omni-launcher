@@ -31,23 +31,35 @@ impl FuzzyEngine {
         }
     }
 
-    /// Score a query against `primary` and optional `secondary` text.
-    /// Returns `Some(MatchOutcome)` with indices relative to `primary` (empty if matched on secondary).
-    pub fn score_pair(
+    /// Compile a query pattern once so it can be reused across thousands of items.
+    #[must_use]
+    pub fn compile(query: &str) -> Option<Pattern> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(Pattern::parse(
+                trimmed,
+                CaseMatching::Smart,
+                Normalization::Smart,
+            ))
+        }
+    }
+
+    /// Score a pre-compiled pattern against `primary` and optional `secondary` text.
+    pub fn score_compiled(
         &mut self,
-        query: &str,
+        pattern: Option<&Pattern>,
         primary: &str,
         secondary: &str,
     ) -> Option<MatchOutcome> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
+        let Some(pattern) = pattern else {
             return Some(MatchOutcome {
                 score: 0,
                 indices: Vec::new(),
             });
-        }
+        };
 
-        let pattern = Pattern::parse(trimmed, CaseMatching::Smart, Normalization::Smart);
         self.buf.clear();
         let mut indices = Vec::new();
         let haystack = Utf32Str::new(primary, &mut self.buf);
@@ -72,6 +84,18 @@ impl FuzzyEngine {
         }
 
         None
+    }
+
+    /// Score a query against `primary` and optional `secondary` text.
+    #[cfg(test)]
+    pub fn score_pair(
+        &mut self,
+        query: &str,
+        primary: &str,
+        secondary: &str,
+    ) -> Option<MatchOutcome> {
+        let compiled = Self::compile(query);
+        self.score_compiled(compiled.as_ref(), primary, secondary)
     }
 }
 
