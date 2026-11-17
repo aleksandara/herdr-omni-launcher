@@ -4,6 +4,7 @@ pub mod agents;
 pub mod commands;
 pub mod files;
 pub mod git;
+pub mod history;
 pub mod search;
 
 use crate::model::{AppContext, FileSubMode, GitSubMode, LauncherItem, TabId};
@@ -21,6 +22,7 @@ pub fn load_tab(
         TabId::Agents => agents::load_agents(ctx),
         TabId::Files => files::load_files(ctx, file_mode),
         TabId::Search => search::load_search(ctx, query),
+        TabId::History => history::load_history(ctx),
         TabId::Commands => commands::load_commands(ctx),
         TabId::Git => git::load_git(ctx, git_mode),
         TabId::All => load_all(ctx),

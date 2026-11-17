@@ -217,6 +217,36 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
         ],
+        ItemPayload::HistoryCmd { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::PasteToPane,
+                label: "Paste command into pane".into(),
+                shortcut: "Enter",
+                icon: "📋",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::RunCommandInPane,
+                label: "Run command in pane".into(),
+                shortcut: "",
+                icon: "▶",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::RunCommandInNewPane,
+                label: "Run in new pane".into(),
+                shortcut: "Ctrl+E",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCommand,
+                label: "Copy command".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
         ItemPayload::GitFile { .. } => vec![
             ActionEntry {
                 kind: ActionKind::OpenHunkFileDiff,
@@ -556,46 +586,60 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::RunCommandInNewPane => {
-            if let ItemPayload::Command {
-                shell_command,
-                herdr_subcommand,
-                ..
-            } = &item.payload
+        ActionKind::RunCommandInPane => {
+            if let ItemPayload::HistoryCmd { command } = &item.payload
+                && let Some(pane_id) = &ctx.caller_pane_id
             {
-                let cmd_text = if let Some(cmd) = shell_command {
-                    expand_env_vars(cmd)
-                } else if let Some(args) = herdr_subcommand {
-                    format!("herdr {}", args.join(" "))
-                } else {
-                    return Ok(ExecOutcome::CloseLauncher);
-                };
-                let new_pane =
-                    ctx.client
-                        .pane_split(ctx.caller_pane_id.as_deref(), "right", &ctx.cwd)?;
-                ctx.client.pane_run(&new_pane, &cmd_text)?;
+                ctx.client.pane_run(pane_id, command)?;
             }
             Ok(ExecOutcome::CloseLauncher)
         }
+        ActionKind::RunCommandInNewPane => {
+            let cmd_text = match &item.payload {
+                ItemPayload::Command {
+                    shell_command,
+                    herdr_subcommand,
+                    ..
+                } => {
+                    if let Some(cmd) = shell_command {
+                        expand_env_vars(cmd)
+                    } else if let Some(args) = herdr_subcommand {
+                        format!("herdr {}", args.join(" "))
+                    } else {
+                        return Ok(ExecOutcome::CloseLauncher);
+                    }
+                }
+                ItemPayload::HistoryCmd { command } => command.clone(),
+                _ => return Ok(ExecOutcome::CloseLauncher),
+            };
+            let new_pane =
+                ctx.client
+                    .pane_split(ctx.caller_pane_id.as_deref(), "right", &ctx.cwd)?;
+            ctx.client.pane_run(&new_pane, &cmd_text)?;
+            Ok(ExecOutcome::CloseLauncher)
+        }
         ActionKind::CopyCommand => {
-            if let ItemPayload::Command {
-                shell_command,
-                plugin_action,
-                herdr_subcommand,
-                ..
-            } = &item.payload
-            {
-                let text = if let Some(c) = shell_command {
-                    c.clone()
-                } else if let Some((p, a)) = plugin_action {
-                    format!("herdr plugin action invoke {p}.{a}")
-                } else if let Some(args) = herdr_subcommand {
-                    format!("herdr {}", args.join(" "))
-                } else {
-                    item.title.clone()
-                };
-                copy_to_clipboard(&text);
-            }
+            let text = match &item.payload {
+                ItemPayload::Command {
+                    shell_command,
+                    plugin_action,
+                    herdr_subcommand,
+                    ..
+                } => {
+                    if let Some(c) = shell_command {
+                        c.clone()
+                    } else if let Some((p, a)) = plugin_action {
+                        format!("herdr plugin action invoke {p}.{a}")
+                    } else if let Some(args) = herdr_subcommand {
+                        format!("herdr {}", args.join(" "))
+                    } else {
+                        item.title.clone()
+                    }
+                }
+                ItemPayload::HistoryCmd { command } => command.clone(),
+                _ => item.title.clone(),
+            };
+            copy_to_clipboard(&text);
             Ok(ExecOutcome::CloseLauncher)
         }
         ActionKind::CheckoutBranch => {
@@ -693,6 +737,9 @@ pub fn execute_action(
 }
 
 fn paste_string_for_item(ctx: &AppContext, item: &LauncherItem) -> Option<String> {
+    if let ItemPayload::HistoryCmd { command } = &item.payload {
+        return Some(command.clone());
+    }
     let raw = match &item.payload {
         ItemPayload::File {
             path, display_path, ..

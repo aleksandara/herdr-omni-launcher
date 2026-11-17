@@ -16,16 +16,18 @@ pub enum TabId {
     Commands,
     Files,
     Search,
+    History,
     Agents,
     Git,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 6] = [
+    pub const ALL: [TabId; 7] = [
         TabId::All,
         TabId::Commands,
         TabId::Files,
         TabId::Search,
+        TabId::History,
         TabId::Agents,
         TabId::Git,
     ];
@@ -37,6 +39,7 @@ impl TabId {
             TabId::Commands => "Commands",
             TabId::Files => "Files",
             TabId::Search => "Search",
+            TabId::History => "History",
             TabId::Agents => "Agents",
             TabId::Git => "Git",
         }
@@ -49,6 +52,7 @@ impl TabId {
             TabId::Commands => "⌘",
             TabId::Files => "📄",
             TabId::Search => "🔎",
+            TabId::History => "🕘",
             TabId::Agents => "🤖",
             TabId::Git => "🌿",
         }
@@ -60,7 +64,8 @@ impl TabId {
             TabId::All => TabId::Commands,
             TabId::Commands => TabId::Files,
             TabId::Files => TabId::Search,
-            TabId::Search => TabId::Agents,
+            TabId::Search => TabId::History,
+            TabId::History => TabId::Agents,
             TabId::Agents => TabId::Git,
             TabId::Git => TabId::All,
         }
@@ -73,7 +78,8 @@ impl TabId {
             TabId::Commands => TabId::All,
             TabId::Files => TabId::Commands,
             TabId::Search => TabId::Files,
-            TabId::Agents => TabId::Search,
+            TabId::History => TabId::Search,
+            TabId::Agents => TabId::History,
             TabId::Git => TabId::Agents,
         }
     }
@@ -218,6 +224,7 @@ pub enum ItemKind {
     GitCommit,
     GitWorktree,
     SearchMatch,
+    HistoryCmd,
 }
 
 /// Visual tone for status indicators.
@@ -290,6 +297,9 @@ pub enum ItemPayload {
         rel_path: String,
         line_num: usize,
     },
+    HistoryCmd {
+        command: String,
+    },
 }
 
 /// A single row in the launcher list.
@@ -341,6 +351,7 @@ pub enum ActionKind {
 
     // Command actions
     RunCommand,
+    RunCommandInPane,
     RunCommandInNewPane,
     CopyCommand,
 

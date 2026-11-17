@@ -35,6 +35,7 @@ enum CacheKey {
     Commands,
     Agents,
     Search,
+    History,
     Files(FileSubMode),
     Git(GitSubMode),
 }
@@ -259,6 +260,7 @@ impl App {
             TabId::Commands => CacheKey::Commands,
             TabId::Agents => CacheKey::Agents,
             TabId::Search => CacheKey::Search,
+            TabId::History => CacheKey::History,
             TabId::Files => CacheKey::Files(self.file_mode),
             TabId::Git => CacheKey::Git(self.git_mode),
         }
@@ -415,15 +417,16 @@ impl App {
             return;
         }
 
-        // Alt+1..6 jumps to tabs directly
+        // Alt+1..7 jumps to tabs directly
         if key.modifiers.contains(KeyModifiers::ALT) {
             match key.code {
                 KeyCode::Char('1') => return self.switch_tab(TabId::All),
                 KeyCode::Char('2') => return self.switch_tab(TabId::Commands),
                 KeyCode::Char('3') => return self.switch_tab(TabId::Files),
                 KeyCode::Char('4') => return self.switch_tab(TabId::Search),
-                KeyCode::Char('5') => return self.switch_tab(TabId::Agents),
-                KeyCode::Char('6') => return self.switch_tab(TabId::Git),
+                KeyCode::Char('5') => return self.switch_tab(TabId::History),
+                KeyCode::Char('6') => return self.switch_tab(TabId::Agents),
+                KeyCode::Char('7') => return self.switch_tab(TabId::Git),
                 KeyCode::Enter => return self.open_actions_modal(),
                 _ => {}
             }

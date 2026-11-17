@@ -37,6 +37,14 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             lines: preview_file(path, Some(*line_num)),
             tail_to_bottom: false,
         },
+        ItemPayload::HistoryCmd { command } => PreviewContent {
+            title: "Shell History".to_string(),
+            lines: command
+                .lines()
+                .map(|l| Line::from(l.to_string()))
+                .collect(),
+            tail_to_bottom: false,
+        },
         ItemPayload::Dir { path, display_path }
         | ItemPayload::GitWorktree {
             path,
