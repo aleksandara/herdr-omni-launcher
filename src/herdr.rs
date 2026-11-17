@@ -145,7 +145,7 @@ impl PaneInfo {
             || self
                 .agent_status
                 .as_deref()
-                .is_some_and(|s| !s.is_empty() && s != "none")
+                .is_some_and(|s| matches!(s, "blocked" | "working" | "done" | "idle"))
     }
 
     #[must_use]

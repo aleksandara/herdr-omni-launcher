@@ -521,4 +521,33 @@ mod tests {
         assert_eq!(vendor_rgb("codex"), Some((16, 163, 127)));
         assert_eq!(vendor_rgb("unknown-tool"), None);
     }
+
+    #[test]
+    fn plain_shell_with_unknown_status_is_pane_not_agent() {
+        let snap = Snapshot {
+            workspaces: vec![WorkspaceInfo {
+                workspace_id: "w1".into(),
+                label: "work".into(),
+                ..WorkspaceInfo::default()
+            }],
+            tabs: vec![TabInfo {
+                tab_id: "w1:t1".into(),
+                workspace_id: "w1".into(),
+                label: "shell".into(),
+                ..TabInfo::default()
+            }],
+            panes: vec![PaneInfo {
+                pane_id: "w1:p1".into(),
+                tab_id: "w1:t1".into(),
+                workspace_id: "w1".into(),
+                agent_status: Some("unknown".into()),
+                label: "zsh".into(),
+                ..PaneInfo::default()
+            }],
+            ..Snapshot::default()
+        };
+        let items = build_tree(&snap);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[2].kind, ItemKind::Pane);
+    }
 }
