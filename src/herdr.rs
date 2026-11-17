@@ -191,6 +191,7 @@ pub struct HerdrClient {
 
 #[derive(Serialize)]
 struct SocketRequest<'a> {
+    id: &'a str,
     method: &'a str,
     params: Value,
 }
@@ -215,7 +216,13 @@ impl HerdrClient {
         let bin_path = std::env::var("HERDR_BIN_PATH")
             .ok()
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "herdr".to_string());
+            .unwrap_or_else(|| {
+                if Path::new("/opt/homebrew/bin/herdr").exists() {
+                    "/opt/homebrew/bin/herdr".to_string()
+                } else {
+                    "herdr".to_string()
+                }
+            });
 
         Self {
             socket_path,
@@ -238,7 +245,11 @@ impl HerdrClient {
         let _ = stream.set_read_timeout(Some(SOCKET_TIMEOUT));
         let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
 
-        let req = serde_json::to_string(&SocketRequest { method, params })?;
+        let req = serde_json::to_string(&SocketRequest {
+            id: "omni",
+            method,
+            params,
+        })?;
         stream.write_all(req.as_bytes())?;
         stream.write_all(b"\n")?;
         stream.flush()?;
@@ -251,11 +262,11 @@ impl HerdrClient {
         }
 
         let resp: Value = serde_json::from_str(&line)?;
-        if resp.get("ok").and_then(Value::as_bool) == Some(false) {
-            let msg = resp
-                .get("error")
-                .and_then(|e| e.get("message").or(Some(e)))
+        if let Some(err) = resp.get("error").filter(|v| !v.is_null()) {
+            let msg = err
+                .get("message")
                 .and_then(Value::as_str)
+                .or_else(|| err.as_str())
                 .unwrap_or("herdr socket error");
             return Err(anyhow!("{msg}"));
         }
