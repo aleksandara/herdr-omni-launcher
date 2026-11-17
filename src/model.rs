@@ -262,6 +262,7 @@ pub enum ItemPayload {
         path: PathBuf,
         rel_path: String,
         status_code: String,
+        staged: bool,
         git_root: PathBuf,
     },
     GitBranch {
@@ -334,7 +335,11 @@ pub enum ActionKind {
     // Git actions
     CheckoutBranch,
     OpenLazygit,
-    OpenHunkDiff,
+    OpenHunkFileDiff,
+    OpenHunkStagedDiff,
+    OpenHunkWorkingDiff,
+    CompareWithHunk,
+    OpenHunkCommitShow,
     PasteGitValue,
 }
 

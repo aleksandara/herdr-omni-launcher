@@ -68,39 +68,93 @@ fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {
         if line.len() < 4 {
             continue;
         }
-        let code = line[..2].trim().to_string();
+        let bytes = line.as_bytes();
+        let x = bytes[0] as char;
+        let y = bytes[1] as char;
         let rel = line[3..].trim().trim_matches('"').to_string();
         let full = root.join(&rel);
-        let tone = match code.as_str() {
-            "??" | "A" => StatusTone::Done,
-            "D" => StatusTone::Blocked,
-            _ => StatusTone::Working,
-        };
 
-        items.push(LauncherItem {
-            id: format!("git_status:{rel}"),
-            kind: ItemKind::GitFile,
-            title: rel.clone(),
-            subtitle: format!("status: {code}"),
-            meta: code.clone(),
-            shortcut: None,
-            indent: 0,
-            tree_key: None,
-            parent_keys: Vec::new(),
-            has_children: false,
-            is_focused: false,
-            status_glyph: Some("●"),
-            status_tone: tone,
-            icon: "📝".to_string(),
-            search_extra: format!("modified status {code} {rel}"),
-            score_boost: 30,
-            payload: ItemPayload::GitFile {
-                path: full,
-                rel_path: rel,
-                status_code: code,
-                git_root: root.to_path_buf(),
-            },
-        });
+        // Staged change (index column X)
+        if x != ' ' && x != '?' {
+            let code = x.to_string();
+            let tone = match x {
+                'A' => StatusTone::Done,
+                'D' => StatusTone::Blocked,
+                _ => StatusTone::Idle,
+            };
+            items.push(LauncherItem {
+                id: format!("git_staged:{rel}"),
+                kind: ItemKind::GitFile,
+                title: rel.clone(),
+                subtitle: format!("staged ({code})"),
+                meta: format!("staged:{code}"),
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: Some("✓"),
+                status_tone: tone,
+                icon: "🟢".to_string(),
+                search_extra: format!("staged index {code} {rel}"),
+                score_boost: 35,
+                payload: ItemPayload::GitFile {
+                    path: full.clone(),
+                    rel_path: rel.clone(),
+                    status_code: code,
+                    staged: true,
+                    git_root: root.to_path_buf(),
+                },
+            });
+        }
+
+        // Unstaged / untracked change (working tree column Y)
+        if y != ' ' {
+            let code = if x == '?' && y == '?' {
+                "??".to_string()
+            } else {
+                y.to_string()
+            };
+            let tone = match code.as_str() {
+                "??" | "A" => StatusTone::Done,
+                "D" => StatusTone::Blocked,
+                _ => StatusTone::Working,
+            };
+            items.push(LauncherItem {
+                id: format!("git_unstaged:{rel}"),
+                kind: ItemKind::GitFile,
+                title: rel.clone(),
+                subtitle: if code == "??" {
+                    "untracked".to_string()
+                } else {
+                    format!("unstaged ({code})")
+                },
+                meta: if code == "??" {
+                    "untracked".to_string()
+                } else {
+                    format!("unstaged:{code}")
+                },
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: Some("●"),
+                status_tone: tone,
+                icon: "📝".to_string(),
+                search_extra: format!("unstaged working {code} {rel}"),
+                score_boost: 30,
+                payload: ItemPayload::GitFile {
+                    path: full,
+                    rel_path: rel,
+                    status_code: code,
+                    staged: false,
+                    git_root: root.to_path_buf(),
+                },
+            });
+        }
     }
 }
 

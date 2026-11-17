@@ -219,24 +219,38 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitFile { .. } => vec![
             ActionEntry {
+                kind: ActionKind::OpenHunkFileDiff,
+                label: "Diff this file in hunk".into(),
+                shortcut: "Enter",
+                icon: "±",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkStagedDiff,
+                label: "Review all staged changes in hunk".into(),
+                shortcut: "",
+                icon: "🟢",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkWorkingDiff,
+                label: "Review all unstaged changes in hunk".into(),
+                shortcut: "",
+                icon: "📝",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::OpenFreshNewPaneRight,
                 label: "Open in fresh (new pane)".into(),
-                shortcut: "Enter",
-                icon: "📝",
-                is_default: true,
+                shortcut: "Ctrl+E",
+                icon: "📄",
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::PasteToPane,
                 label: "Paste path into pane".into(),
                 shortcut: "Ctrl+P",
                 icon: "📋",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkDiff,
-                label: "Open hunk diff".into(),
-                shortcut: "Ctrl+E",
-                icon: "±",
                 is_default: false,
             },
             ActionEntry {
@@ -256,11 +270,32 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitBranch { .. } => vec![
             ActionEntry {
+                kind: ActionKind::CompareWithHunk,
+                label: "Compare all changes vs branch in hunk".into(),
+                shortcut: "Enter",
+                icon: "±",
+                is_default: true,
+            },
+            ActionEntry {
                 kind: ActionKind::CheckoutBranch,
                 label: "Checkout branch".into(),
-                shortcut: "Enter",
+                shortcut: "",
                 icon: "🌿",
-                is_default: true,
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkStagedDiff,
+                label: "Review staged changes in hunk".into(),
+                shortcut: "",
+                icon: "🟢",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkWorkingDiff,
+                label: "Review unstaged changes in hunk".into(),
+                shortcut: "",
+                icon: "📝",
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::PasteGitValue,
@@ -279,11 +314,25 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
         ],
         ItemPayload::GitCommit { .. } => vec![
             ActionEntry {
+                kind: ActionKind::OpenHunkCommitShow,
+                label: "Show commit in hunk".into(),
+                shortcut: "Enter",
+                icon: "±",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunk,
+                label: "Compare all changes vs commit in hunk".into(),
+                shortcut: "",
+                icon: "±",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::PasteGitValue,
                 label: "Paste commit hash into pane".into(),
-                shortcut: "Enter",
+                shortcut: "",
                 icon: "📋",
-                is_default: true,
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::OpenLazygit,
@@ -566,13 +615,66 @@ pub fn execute_action(
             ctx.client.pane_run(&new_pane, "lazygit")?;
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::OpenHunkDiff => {
+        ActionKind::OpenHunkFileDiff => {
             let dir = git_root_of(item, &ctx.cwd);
-            let new_pane = ctx
-                .client
-                .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
-            ctx.client.pane_run(&new_pane, "hunk diff")?;
-            Ok(ExecOutcome::CloseLauncher)
+            let cmd = if let ItemPayload::GitFile {
+                rel_path,
+                staged,
+                status_code,
+                ..
+            } = &item.payload
+            {
+                let escaped_dir = shell_escape(&dir.to_string_lossy());
+                let escaped_file = shell_escape(rel_path);
+                if *staged {
+                    format!("cd {escaped_dir} && hunk diff --staged -- {escaped_file}")
+                } else if status_code == "??" {
+                    format!("cd {escaped_dir} && hunk open {escaped_file}")
+                } else {
+                    format!("cd {escaped_dir} && hunk diff -- {escaped_file}")
+                }
+            } else {
+                format!("cd {} && hunk diff", shell_escape(&dir.to_string_lossy()))
+            };
+            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
+        }
+        ActionKind::OpenHunkStagedDiff => {
+            let dir = git_root_of(item, &ctx.cwd);
+            Ok(ExecOutcome::RunInCurrentTerminal(format!(
+                "cd {} && hunk diff --staged",
+                shell_escape(&dir.to_string_lossy())
+            )))
+        }
+        ActionKind::OpenHunkWorkingDiff => {
+            let dir = git_root_of(item, &ctx.cwd);
+            Ok(ExecOutcome::RunInCurrentTerminal(format!(
+                "cd {} && hunk diff",
+                shell_escape(&dir.to_string_lossy())
+            )))
+        }
+        ActionKind::CompareWithHunk => {
+            let dir = git_root_of(item, &ctx.cwd);
+            let escaped_dir = shell_escape(&dir.to_string_lossy());
+            let target = match &item.payload {
+                ItemPayload::GitBranch { name, .. } => Some(name.as_str()),
+                ItemPayload::GitCommit { hash, .. } => Some(hash.as_str()),
+                _ => None,
+            };
+            let cmd = match target {
+                Some(t) => format!("cd {escaped_dir} && hunk diff {}", shell_escape(t)),
+                None => format!("cd {escaped_dir} && hunk diff"),
+            };
+            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
+        }
+        ActionKind::OpenHunkCommitShow => {
+            let dir = git_root_of(item, &ctx.cwd);
+            let escaped_dir = shell_escape(&dir.to_string_lossy());
+            let cmd = if let ItemPayload::GitCommit { hash, .. } = &item.payload {
+                format!("cd {escaped_dir} && hunk show {}", shell_escape(hash))
+            } else {
+                format!("cd {escaped_dir} && hunk show")
+            };
+            Ok(ExecOutcome::RunInCurrentTerminal(cmd))
         }
         ActionKind::PasteGitValue => {
             if let Some(pane_id) = &ctx.caller_pane_id {

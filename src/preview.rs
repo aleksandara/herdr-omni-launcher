@@ -138,21 +138,22 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             path,
             rel_path,
             status_code,
+            staged,
             git_root,
         } => {
-            let diff = run_git_preview(git_root, &["diff", "--color=always", "--", rel_path]);
-            let lines = if !diff.is_empty() {
-                diff
-            } else if status_code == "??" {
-                preview_file(path)
-            } else {
+            let lines = if *staged {
                 run_git_preview(
                     git_root,
                     &["diff", "--cached", "--color=always", "--", rel_path],
                 )
+            } else if status_code == "??" {
+                preview_file(path)
+            } else {
+                run_git_preview(git_root, &["diff", "--color=always", "--", rel_path])
             };
+            let label = if *staged { "staged" } else { "unstaged" };
             PreviewContent {
-                title: format!("{rel_path} [{status_code}]"),
+                title: format!("{rel_path} [{label}:{status_code}]"),
                 lines: if lines.is_empty() {
                     preview_file(path)
                 } else {
@@ -161,14 +162,24 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 tail_to_bottom: false,
             }
         }
-        ItemPayload::GitBranch { name, git_root } => PreviewContent {
-            title: format!("Branch: {name}"),
-            lines: run_git_preview(
+        ItemPayload::GitBranch { name, git_root } => {
+            let mut lines = run_git_preview(
                 git_root,
-                &["log", "-n", "20", "--oneline", "--color=always", name],
-            ),
-            tail_to_bottom: false,
-        },
+                &["diff", "--stat", "--color=always", name, "--"],
+            );
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            lines.extend(run_git_preview(
+                git_root,
+                &["log", "-n", "15", "--oneline", "--color=always", name],
+            ));
+            PreviewContent {
+                title: format!("Branch: {name}"),
+                lines,
+                tail_to_bottom: false,
+            }
+        }
         ItemPayload::GitCommit {
             hash,
             summary,
