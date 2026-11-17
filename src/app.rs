@@ -8,6 +8,7 @@ use crate::model::{
     ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemPayload, LauncherItem,
     TabId,
 };
+use crate::mru::MruStore;
 use crate::preview::{PreviewContent, load_preview};
 use crate::providers;
 use crate::theme::Theme;
@@ -52,6 +53,7 @@ pub struct App {
     ctx: AppContext,
     theme: Theme,
     fuzzy: FuzzyEngine,
+    mru: MruStore,
 
     active_tab: TabId,
     file_mode: FileSubMode,
@@ -106,6 +108,7 @@ impl App {
             ctx,
             theme,
             fuzzy: FuzzyEngine::new(),
+            mru: MruStore::load_default(),
             active_tab: initial_tab,
             file_mode: initial_file_mode,
             git_mode: GitSubMode::All,
@@ -308,10 +311,11 @@ impl App {
                 self.fuzzy
                     .score_compiled(compiled.as_ref(), &item.title, &item.search_extra)
             {
+                let mru_boost = i64::from(self.mru.boost(&item.id));
                 let rank = if query_active {
-                    i64::from(m.score) + i64::from(item.score_boost)
+                    i64::from(m.score) + i64::from(item.score_boost) + mru_boost
                 } else {
-                    0
+                    mru_boost
                 };
                 scored.push((
                     rank,
@@ -323,7 +327,7 @@ impl App {
             }
         }
 
-        if query_active {
+        if query_active || self.active_tab != TabId::Agents {
             scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         }
 
@@ -795,6 +799,7 @@ impl App {
             }
             return;
         }
+        self.mru.record(&item.id);
         match execute_action(&self.ctx, &item, kind) {
             Ok(ExecOutcome::CloseLauncher) => self.should_quit = true,
             Ok(ExecOutcome::RunInCurrentTerminal(cmd)) => {

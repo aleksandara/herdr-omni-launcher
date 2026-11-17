@@ -6,6 +6,7 @@ mod app;
 mod fuzzy;
 mod herdr;
 mod model;
+mod mru;
 mod preview;
 mod providers;
 mod theme;
