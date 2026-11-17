@@ -545,6 +545,58 @@ impl HerdrClient {
         let combined = format!("{plugin_id}.{action_id}");
         self.cli_run(&["plugin", "action", "invoke", &combined])
     }
+
+    pub fn pane_zoom(&self, pane_id: &str) -> Result<()> {
+        self.cli_run(&["pane", "zoom", "--toggle", "--pane", pane_id])
+    }
+
+    pub fn pane_move_to_new_tab(&self, pane_id: &str) -> Result<()> {
+        self.cli_run(&["pane", "move", pane_id, "--new-tab", "--focus"])
+    }
+
+    pub fn pane_move_to_new_workspace(&self, pane_id: &str) -> Result<()> {
+        self.cli_run(&["pane", "move", pane_id, "--new-workspace", "--focus"])
+    }
+
+    pub fn pane_swap(&self, pane_id: &str, direction: &str) -> Result<()> {
+        self.cli_run(&["pane", "swap", "--pane", pane_id, "--direction", direction])
+    }
+
+    pub fn worktree_create(&self, repo_root: &Path, branch: &str) -> Result<()> {
+        let cwd_str = repo_root.to_string_lossy();
+        self.cli_run(&[
+            "worktree",
+            "create",
+            "--cwd",
+            &cwd_str,
+            "--branch",
+            branch,
+            "--focus",
+            "--trust-repository",
+        ])
+    }
+
+    pub fn worktree_open(&self, path: &Path) -> Result<()> {
+        let path_str = path.to_string_lossy();
+        self.cli_run(&[
+            "worktree",
+            "open",
+            "--path",
+            &path_str,
+            "--focus",
+            "--trust-repository",
+        ])
+    }
+
+    pub fn worktree_remove(&self, workspace_id: &str) -> Result<()> {
+        self.cli_run(&[
+            "worktree",
+            "remove",
+            "--workspace",
+            workspace_id,
+            "--trust-repository",
+        ])
+    }
 }
 
 #[cfg(test)]

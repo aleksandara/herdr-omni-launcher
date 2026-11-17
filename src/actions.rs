@@ -231,6 +231,41 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
             ActionEntry {
+                kind: ActionKind::ZoomPane,
+                label: "Toggle pane zoom".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::MovePaneToNewTab,
+                label: "Move pane to new tab".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::MovePaneToNewWorkspace,
+                label: "Move pane to new workspace".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SwapPane("left"),
+                label: "Swap pane left".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SwapPane("right"),
+                label: "Swap pane right".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::CloseTarget,
                 label: "Close pane".into(),
                 shortcut: "Ctrl+X",
@@ -259,6 +294,20 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 shortcut: "Enter",
                 icon: "🌐",
                 is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::ReconnectHost,
+                label: "Reconnect / authenticate machine".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::ListRemoteAgents,
+                label: "List remote agents".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::CopyId,
@@ -448,6 +497,13 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
             ActionEntry {
+                kind: ActionKind::CreateHerdrWorktree,
+                label: "Create Herdr worktree from branch".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::PasteGitValue,
                 label: "Paste branch name into pane".into(),
                 shortcut: "",
@@ -545,17 +601,31 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
         ],
         ItemPayload::GitWorktree { .. } => vec![
             ActionEntry {
+                kind: ActionKind::OpenHerdrWorktree,
+                label: "Open worktree in Herdr".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
                 kind: ActionKind::CreateTabInDir,
                 label: "Open worktree in new tab".into(),
-                shortcut: "Enter",
+                shortcut: "Ctrl+T",
                 icon: "🗂",
-                is_default: true,
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::CreateWorkspaceInDir,
                 label: "Open worktree in new workspace".into(),
                 shortcut: "Ctrl+W",
                 icon: "▣",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::RemoveHerdrWorktree,
+                label: "Remove worktree".into(),
+                shortcut: "Ctrl+X",
+                icon: "",
                 is_default: false,
             },
             ActionEntry {
@@ -751,6 +821,30 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::StayOpen)
         }
+        ActionKind::ZoomPane => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_zoom(pane_id)?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::MovePaneToNewTab => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_move_to_new_tab(pane_id)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::MovePaneToNewWorkspace => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_move_to_new_workspace(pane_id)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::SwapPane(direction) => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.pane_swap(pane_id, direction)?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
         ActionKind::OpenHostInNewTab => {
             if let ItemPayload::Host { target, .. } = &item.payload {
                 let new_pane = ctx
@@ -758,6 +852,24 @@ pub fn execute_action(
                     .tab_create(ctx.caller_workspace_id.as_deref(), &ctx.cwd)?;
                 ctx.client
                     .pane_run(&new_pane, &format!("herdr --remote {}", shell_escape(target)))?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::ReconnectHost => {
+            if let ItemPayload::Host { target, .. } = &item.payload {
+                return Ok(ExecOutcome::RunInCurrentTerminal(format!(
+                    "herdr machine reconnect {}",
+                    shell_escape(target)
+                )));
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::ListRemoteAgents => {
+            if let ItemPayload::Host { target, .. } = &item.payload {
+                return Ok(ExecOutcome::RunInCurrentTerminal(format!(
+                    "herdr --machine {} agent list; printf '\\nPress Enter to close...'; read -r _",
+                    shell_escape(target)
+                )));
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -899,6 +1011,38 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
+        ActionKind::CreateHerdrWorktree => {
+            if let ItemPayload::GitBranch { name, git_root } = &item.payload {
+                ctx.client.worktree_create(git_root, name)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenHerdrWorktree => {
+            if let ItemPayload::GitWorktree { path, .. } = &item.payload {
+                ctx.client.worktree_open(path)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::RemoveHerdrWorktree => {
+            if let ItemPayload::GitWorktree { path, .. } = &item.payload {
+                let target_ws = ctx.client.session_snapshot().ok().and_then(|snap| {
+                    snap.workspaces.into_iter().find_map(|ws| {
+                        (Path::new(&ws.cwd) == path.as_path()).then_some(ws.workspace_id)
+                    })
+                });
+                if let Some(ws_id) = target_ws {
+                    ctx.client.worktree_remove(&ws_id)?;
+                } else {
+                    let root = git_root_of(item, &ctx.cwd);
+                    let _ = Command::new("git")
+                        .args(["worktree", "remove"])
+                        .arg(path)
+                        .current_dir(root)
+                        .output();
+                }
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
         ActionKind::OpenLazygitIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
             launch_command_at(ctx, target, &dir, git_ui)
@@ -995,13 +1139,50 @@ fn render_custom_command(ctx: &AppContext, item: &LauncherItem, template: &str, 
         ItemPayload::GitWorktree { branch, .. } => shell_escape(branch),
         _ => String::new(),
     };
+    let (pane_id, tab_id, workspace_id, agent_status) = match &item.payload {
+        ItemPayload::Pane {
+            pane_id,
+            workspace_id,
+            ..
+        } => {
+            let tab = item
+                .parent_keys
+                .iter()
+                .find(|k| k.starts_with("tab:"))
+                .map_or("", |k| k.strip_prefix("tab:").unwrap_or(""));
+            (
+                pane_id.as_str(),
+                tab,
+                workspace_id.as_str(),
+                item.meta.as_str(),
+            )
+        }
+        ItemPayload::Tab {
+            tab_id,
+            workspace_id,
+            ..
+        } => ("", tab_id.as_str(), workspace_id.as_str(), ""),
+        ItemPayload::Workspace { workspace_id, .. } => ("", "", workspace_id.as_str(), ""),
+        _ => ("", "", "", ""),
+    };
+    let line_str = match &item.payload {
+        ItemPayload::SearchMatch { line_num, .. } => line_num.to_string(),
+        ItemPayload::File { .. } => ctx.query_line.map(|n| n.to_string()).unwrap_or_default(),
+        _ => String::new(),
+    };
 
     expand_env_vars(template)
         .replace("{path}", &path_str)
         .replace("{dir}", &dir_str)
+        .replace("{cwd}", &dir_str)
         .replace("{file}", &file_str)
         .replace("{git_root}", &git_root_str)
         .replace("{branch}", &branch_str)
+        .replace("{pane_id}", &shell_escape(pane_id))
+        .replace("{tab_id}", &shell_escape(tab_id))
+        .replace("{workspace_id}", &shell_escape(workspace_id))
+        .replace("{agent_status}", &shell_escape(agent_status))
+        .replace("{line}", &line_str)
 }
 
 /// Launch `cmd` in `cwd` using the specified [`LaunchTarget`].
@@ -1533,5 +1714,116 @@ mod tests {
             editor_open_command("code", &p, Some(42)),
             "code -g /repo/main.rs:42"
         );
+    }
+
+    #[test]
+    fn custom_actions_expand_rich_agent_and_line_placeholders() {
+        use crate::config::CustomActionConfig;
+        let mut cfg = LauncherConfig {
+            custom_actions: vec![CustomActionConfig {
+                label: "Inspect agent".into(),
+                command: "echo {pane_id} {tab_id} {workspace_id} {agent_status} {cwd}".into(),
+                contexts: vec!["pane".into()],
+                target: LaunchTarget::Popup,
+                shortcut: String::new(),
+            }],
+            ..Default::default()
+        };
+        let mut pane = make_item(
+            ItemKind::Agent,
+            ItemPayload::Pane {
+                pane_id: "w1:p2".into(),
+                workspace_id: "w1".into(),
+                cwd: PathBuf::from("/repo/sub"),
+            },
+        );
+        pane.parent_keys = vec!["ws:w1".into(), "tab:w1:t1".into()];
+        pane.meta = "blocked".into();
+        let mut ctx = test_ctx(false);
+        ctx.config = cfg.clone();
+        let outcome = execute_action(&ctx, &pane, ActionKind::CustomAction(0)).unwrap();
+        assert_eq!(
+            outcome,
+            ExecOutcome::RunInCurrentTerminal(
+                "cd /repo/sub && echo w1:p2 w1:t1 w1 blocked /repo/sub".into()
+            )
+        );
+
+        cfg.custom_actions = vec![CustomActionConfig {
+            label: "Jump".into(),
+            command: "ed {path}:{line}".into(),
+            contexts: vec!["search_match".into()],
+            target: LaunchTarget::Popup,
+            shortcut: String::new(),
+        }];
+        ctx.config = cfg;
+        let sm = make_item(
+            ItemKind::SearchMatch,
+            ItemPayload::SearchMatch {
+                path: PathBuf::from("/repo/src/lib.rs"),
+                rel_path: "src/lib.rs".into(),
+                line_num: 99,
+            },
+        );
+        let outcome = execute_action(&ctx, &sm, ActionKind::CustomAction(0)).unwrap();
+        assert_eq!(
+            outcome,
+            ExecOutcome::RunInCurrentTerminal("cd /repo/src && ed /repo/src/lib.rs:99".into())
+        );
+    }
+
+    #[test]
+    fn topology_host_and_worktree_actions_are_registered() {
+        let cfg = LauncherConfig::default();
+        let pane = make_item(
+            ItemKind::Pane,
+            ItemPayload::Pane {
+                pane_id: "w1:p1".into(),
+                workspace_id: "w1".into(),
+                cwd: PathBuf::from("/repo"),
+            },
+        );
+        let pane_actions = actions_for_item(&pane, &cfg);
+        assert!(pane_actions.iter().any(|a| a.kind == ActionKind::ZoomPane));
+        assert!(pane_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::MovePaneToNewTab));
+        assert!(pane_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::MovePaneToNewWorkspace));
+        assert!(pane_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::SwapPane("left")));
+
+        let host = make_item(
+            ItemKind::Host,
+            ItemPayload::Host {
+                id: "box".into(),
+                label: "dev@box".into(),
+                target: "dev@box".into(),
+            },
+        );
+        let host_actions = actions_for_item(&host, &cfg);
+        assert!(host_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::ReconnectHost));
+        assert!(host_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::ListRemoteAgents));
+
+        let wt = make_item(
+            ItemKind::GitWorktree,
+            ItemPayload::GitWorktree {
+                path: PathBuf::from("/repo-wt"),
+                branch: "feat/x".into(),
+            },
+        );
+        let wt_actions = actions_for_item(&wt, &cfg);
+        assert!(wt_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::OpenHerdrWorktree));
+        assert!(wt_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::RemoveHerdrWorktree));
     }
 }

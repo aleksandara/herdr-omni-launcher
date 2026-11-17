@@ -428,7 +428,13 @@ pub enum ActionKind {
     CloseTarget,
     CopyId,
     CopyCwd,
+    ZoomPane,
+    MovePaneToNewTab,
+    MovePaneToNewWorkspace,
+    SwapPane(&'static str),
     OpenHostInNewTab,
+    ReconnectHost,
+    ListRemoteAgents,
 
     // Command actions
     RunCommand,
@@ -445,6 +451,9 @@ pub enum ActionKind {
     OpenHunkWorkingDiffIn(LaunchTarget),
     CompareWithHunkIn(LaunchTarget),
     OpenHunkCommitShowIn(LaunchTarget),
+    CreateHerdrWorktree,
+    OpenHerdrWorktree,
+    RemoveHerdrWorktree,
     PasteGitValue,
     CustomAction(usize),
 }
