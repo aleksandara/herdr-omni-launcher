@@ -239,20 +239,42 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             let expr_args: Vec<&str> = expr.split_whitespace().collect();
             let mut stat_args = vec!["diff", "--stat", "--color=always"];
             stat_args.extend(expr_args.iter().copied());
-            let mut lines = run_git_preview(git_root, &stat_args);
-            if !lines.is_empty() {
-                lines.push(Line::default());
-            }
-            let mut diff_args = vec!["diff", "--color=always"];
-            diff_args.extend(expr_args);
-            lines.extend(run_git_preview(git_root, &diff_args));
+
+            let out = Command::new("git")
+                .args(&stat_args)
+                .current_dir(git_root)
+                .output();
+
+            let lines = match out {
+                Ok(o) if !o.status.success() => {
+                    let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    if err.is_empty() {
+                        vec![Line::from(format!("git diff failed for: {expr}"))]
+                    } else {
+                        err.lines().map(|l| Line::from(l.to_string())).collect()
+                    }
+                }
+                Ok(o) => {
+                    let mut out_lines =
+                        ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout));
+                    if !out_lines.is_empty() {
+                        out_lines.push(Line::default());
+                    }
+                    let mut diff_args = vec!["diff", "--color=always"];
+                    diff_args.extend(expr_args);
+                    out_lines.extend(run_git_preview(git_root, &diff_args));
+                    if out_lines.is_empty() {
+                        vec![Line::from(format!("No differences for: {expr}"))]
+                    } else {
+                        out_lines
+                    }
+                }
+                Err(e) => vec![Line::from(format!("Failed to run git: {e}"))],
+            };
+
             PreviewContent {
                 title: format!("hunk diff {expr}"),
-                lines: if lines.is_empty() {
-                    vec![Line::from(format!("No diff or invalid git ref: {expr}"))]
-                } else {
-                    lines
-                },
+                lines,
                 tail_to_bottom: false,
                 highlight_line: None,
             }
