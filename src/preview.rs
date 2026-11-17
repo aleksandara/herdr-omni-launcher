@@ -1,6 +1,8 @@
-//! Live preview content generator for the right-hand preview pane.
+//! Live ANSI-styled preview content generator for the right-hand preview pane.
 
+use crate::ansi;
 use crate::model::{AppContext, ItemPayload, LauncherItem};
+use ratatui::text::Line;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -13,10 +15,10 @@ const MAX_PREVIEW_BYTES: usize = 32 * 1024;
 #[derive(Clone, Debug, Default)]
 pub struct PreviewContent {
     pub title: String,
-    pub lines: Vec<String>,
+    pub lines: Vec<Line<'static>>,
 }
 
-/// Generate preview content for `item`.
+/// Generate styled preview content for `item`.
 #[must_use]
 pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     match &item.payload {
@@ -24,22 +26,22 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             title: display_path.clone(),
             lines: preview_file(path),
         },
-        ItemPayload::Dir { path, display_path } | ItemPayload::GitWorktree { path, branch: display_path } => {
-            PreviewContent {
-                title: display_path.clone(),
-                lines: preview_dir(path),
-            }
-        }
+        ItemPayload::Dir { path, display_path }
+        | ItemPayload::GitWorktree {
+            path,
+            branch: display_path,
+        } => PreviewContent {
+            title: display_path.clone(),
+            lines: preview_dir(path),
+        },
         ItemPayload::Pane { pane_id, cwd, .. } => {
             let mut lines = match ctx.client.pane_read(pane_id, 60) {
-                Ok(text) if !text.trim().is_empty() => {
-                    text.lines().map(strip_ansi).collect::<Vec<_>>()
-                }
+                Ok(text) if !text.trim().is_empty() => ansi::parse_ansi_lines(&text),
                 _ => vec![
-                    format!("Pane: {pane_id}"),
-                    format!("CWD:  {}", cwd.display()),
-                    String::new(),
-                    "(No live output captured)".to_string(),
+                    Line::from(format!("Pane: {pane_id}")),
+                    Line::from(format!("CWD:  {}", cwd.display())),
+                    Line::default(),
+                    Line::from("(No live output captured)"),
                 ],
             };
             if lines.len() > MAX_PREVIEW_LINES {
@@ -53,13 +55,13 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         }
         ItemPayload::Workspace { workspace_id, cwd } => {
             let mut lines = vec![
-                format!("Workspace: {} ({workspace_id})", item.title),
-                format!("Directory: {}", cwd.display()),
+                Line::from(format!("Workspace: {} ({workspace_id})", item.title)),
+                Line::from(format!("Directory: {}", cwd.display())),
             ];
             if !item.meta.is_empty() {
-                lines.push(format!("Branch:    {}", item.meta));
+                lines.push(Line::from(format!("Branch:    {}", item.meta)));
             }
-            lines.push(String::new());
+            lines.push(Line::default());
             lines.extend(preview_dir(cwd));
             PreviewContent {
                 title: item.title.clone(),
@@ -72,11 +74,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             cwd,
         } => {
             let mut lines = vec![
-                format!("Tab:       {} ({tab_id})", item.title),
-                format!("Workspace: {workspace_id}"),
+                Line::from(format!("Tab:       {} ({tab_id})", item.title)),
+                Line::from(format!("Workspace: {workspace_id}")),
             ];
             if let Some(dir) = cwd {
-                lines.push(format!("Directory: {}", dir.display()));
+                lines.push(Line::from(format!("Directory: {}", dir.display())));
             }
             PreviewContent {
                 title: item.title.clone(),
@@ -91,24 +93,24 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             description,
         } => {
             let mut lines = vec![
-                format!("Command:  {action_name}"),
-                format!("Type:     {}", item.meta),
+                Line::from(format!("Command:  {action_name}")),
+                Line::from(format!("Type:     {}", item.meta)),
             ];
             if let Some(sc) = &item.shortcut {
-                lines.push(format!("Keybind:  {sc}"));
+                lines.push(Line::from(format!("Keybind:  {sc}")));
             }
             if let Some(cmd) = shell_command {
-                lines.push(format!("Shell:    {cmd}"));
+                lines.push(Line::from(format!("Shell:    {cmd}")));
             }
             if let Some((p, a)) = plugin_action {
-                lines.push(format!("Plugin:   {p}.{a}"));
+                lines.push(Line::from(format!("Plugin:   {p}.{a}")));
             }
             if let Some(args) = herdr_subcommand {
-                lines.push(format!("Herdr:    herdr {}", args.join(" ")));
+                lines.push(Line::from(format!("Herdr:    herdr {}", args.join(" "))));
             }
             if !description.is_empty() {
-                lines.push(String::new());
-                lines.push(description.clone());
+                lines.push(Line::default());
+                lines.push(Line::from(description.clone()));
             }
             PreviewContent {
                 title: action_name.clone(),
@@ -121,13 +123,16 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             status_code,
             git_root,
         } => {
-            let diff = run_git_preview(git_root, &["diff", "--", rel_path]);
+            let diff = run_git_preview(git_root, &["diff", "--color=always", "--", rel_path]);
             let lines = if !diff.is_empty() {
                 diff
             } else if status_code == "??" {
                 preview_file(path)
             } else {
-                run_git_preview(git_root, &["diff", "--cached", "--", rel_path])
+                run_git_preview(
+                    git_root,
+                    &["diff", "--cached", "--color=always", "--", rel_path],
+                )
             };
             PreviewContent {
                 title: format!("{rel_path} [{status_code}]"),
@@ -138,9 +143,12 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 },
             }
         }
-        ItemPayload::GitBranch { name, git_root, .. } => PreviewContent {
+        ItemPayload::GitBranch { name, git_root } => PreviewContent {
             title: format!("Branch: {name}"),
-            lines: run_git_preview(git_root, &["log", "-n", "20", "--oneline", name]),
+            lines: run_git_preview(
+                git_root,
+                &["log", "-n", "20", "--oneline", "--color=always", name],
+            ),
         },
         ItemPayload::GitCommit {
             hash,
@@ -148,21 +156,44 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             git_root,
         } => PreviewContent {
             title: format!("{hash} · {summary}"),
-            lines: run_git_preview(git_root, &["show", "--stat", hash]),
+            lines: run_git_preview(git_root, &["show", "--stat", "--color=always", hash]),
         },
     }
 }
 
-fn preview_file(path: &Path) -> Vec<String> {
+fn preview_file(path: &Path) -> Vec<Line<'static>> {
     let Ok(mut file) = File::open(path) else {
-        return vec![format!("Cannot open {}", path.display())];
+        return vec![Line::from(format!("Cannot open {}", path.display()))];
     };
     let mut probe = vec![0_u8; 512];
     let Ok(n) = file.read(&mut probe) else {
-        return vec!["Cannot read file".to_string()];
+        return vec![Line::from("Cannot read file")];
     };
     if probe[..n].contains(&0) {
-        return vec![format!("Binary file ({})", path.display())];
+        return vec![Line::from(format!("Binary file ({})", path.display()))];
+    }
+
+    if let Ok(out) = Command::new("bat")
+        .args([
+            "--style=numbers",
+            "--color=always",
+            "--paging=never",
+            "--line-range",
+            ":120",
+        ])
+        .arg(path)
+        .env(
+            "BAT_THEME",
+            std::env::var("BAT_THEME").unwrap_or_else(|_| "base16-256".to_string()),
+        )
+        .output()
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let parsed = ansi::parse_ansi_lines(&text);
+        if !parsed.is_empty() {
+            return parsed;
+        }
     }
 
     let Ok(file) = File::open(path) else {
@@ -173,35 +204,38 @@ fn preview_file(path: &Path) -> Vec<String> {
         .lines()
         .take(MAX_PREVIEW_LINES)
         .enumerate()
-        .filter_map(|(idx, res)| res.ok().map(|line| format!("{:>4} │ {line}", idx + 1)))
+        .filter_map(|(idx, res)| {
+            res.ok()
+                .map(|line| Line::from(format!("{:>4} │ {line}", idx + 1)))
+        })
         .collect()
 }
 
-fn preview_dir(path: &Path) -> Vec<String> {
+fn preview_dir(path: &Path) -> Vec<Line<'static>> {
     let Ok(entries) = std::fs::read_dir(path) else {
-        return vec![format!("Cannot read directory {}", path.display())];
+        return vec![Line::from(format!("Cannot read directory {}", path.display()))];
     };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for entry in entries.flatten().take(120) {
         let name = entry.file_name().to_string_lossy().to_string();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            dirs.push(format!("📁 {name}/"));
+            dirs.push(Line::from(format!("📁 {name}/")));
         } else {
-            files.push(format!("📄 {name}"));
+            files.push(Line::from(format!("📄 {name}")));
         }
     }
-    dirs.sort();
-    files.sort();
+    dirs.sort_by_key(std::string::ToString::to_string);
+    files.sort_by_key(std::string::ToString::to_string);
     dirs.extend(files);
     if dirs.is_empty() {
-        vec!["(empty directory)".to_string()]
+        vec![Line::from("(empty directory)")]
     } else {
         dirs
     }
 }
 
-fn run_git_preview(git_root: &Path, args: &[&str]) -> Vec<String> {
+fn run_git_preview(git_root: &Path, args: &[&str]) -> Vec<Line<'static>> {
     let Ok(out) = Command::new("git")
         .args(args)
         .current_dir(git_root)
@@ -212,31 +246,9 @@ fn run_git_preview(git_root: &Path, args: &[&str]) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
+    let text = String::from_utf8_lossy(&out.stdout);
+    ansi::parse_ansi_lines(&text)
+        .into_iter()
         .take(MAX_PREVIEW_LINES)
-        .map(str::to_string)
         .collect()
-}
-
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                let _ = chars.next();
-                for nc in chars.by_ref() {
-                    if ('@'..='~').contains(&nc) {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        if c >= ' ' || c == '\t' {
-            out.push(c);
-        }
-    }
-    out
 }

@@ -465,8 +465,7 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
         .border_style(Style::default().fg(t.border))
         .style(Style::default().bg(t.panel_bg));
 
-    let text = state.preview.lines.join("\n");
-    let para = Paragraph::new(text)
+    let para = Paragraph::new(state.preview.lines.clone())
         .block(block)
         .style(Style::default().fg(t.text).bg(t.panel_bg))
         .wrap(Wrap { trim: false });

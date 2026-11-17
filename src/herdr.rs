@@ -369,8 +369,18 @@ impl HerdrClient {
         let count = lines.to_string();
         let val = self.call(
             "pane.read",
-            json!({ "pane_id": pane_id, "source": "recent", "lines": lines }),
-            &["pane", "read", pane_id, "--source", "recent", "--lines", &count],
+            json!({ "pane_id": pane_id, "source": "recent", "lines": lines, "format": "ansi" }),
+            &[
+                "pane",
+                "read",
+                pane_id,
+                "--source",
+                "recent",
+                "--lines",
+                &count,
+                "--format",
+                "ansi",
+            ],
         )?;
         if let Some(text) = val
             .get("read")

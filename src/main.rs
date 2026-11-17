@@ -1,6 +1,7 @@
 //! `herdr-omni-launcher` — Extensible omni-launcher for Herdr.
 
 mod actions;
+mod ansi;
 mod app;
 mod fuzzy;
 mod herdr;
