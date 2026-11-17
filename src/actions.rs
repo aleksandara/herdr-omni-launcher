@@ -718,6 +718,71 @@ fn paste_string_for_item(ctx: &AppContext, item: &LauncherItem) -> Option<String
     }
 }
 
+/// Format multiple items into a single paste string for the originating pane.
+#[must_use]
+pub fn batch_paste_string(ctx: &AppContext, items: &[&LauncherItem]) -> Option<String> {
+    let mut out = String::new();
+    for item in items {
+        if let Some(part) = paste_string_for_item(ctx, item) {
+            out.push_str(&part);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Execute default batch action on multiple marked items.
+pub fn execute_batch_default(ctx: &AppContext, items: &[&LauncherItem]) -> Result<ExecOutcome> {
+    if let Some(text) = batch_paste_string(ctx, items) {
+        if let Some(pane_id) = &ctx.caller_pane_id {
+            ctx.client.pane_send_text(pane_id, &text)?;
+        }
+        return Ok(ExecOutcome::CloseLauncher);
+    }
+
+    // Batch close panes/tabs if marked items are panes or tabs
+    for item in items {
+        match &item.payload {
+            ItemPayload::Pane { pane_id, .. } => {
+                let _ = ctx.client.pane_close(pane_id);
+            }
+            ItemPayload::Tab { tab_id, .. } => {
+                let _ = ctx.client.tab_close(tab_id);
+            }
+            _ => {}
+        }
+    }
+    Ok(ExecOutcome::StayOpen)
+}
+
+/// Build a `hunk diff -- <files...>` command for multiple marked git/file items.
+#[must_use]
+pub fn batch_hunk_diff_command(ctx: &AppContext, items: &[&LauncherItem]) -> Option<String> {
+    let mut files = Vec::new();
+    let mut root = ctx.git_root.clone().unwrap_or_else(|| ctx.cwd.clone());
+    for item in items {
+        match &item.payload {
+            ItemPayload::GitFile {
+                rel_path, git_root, ..
+            } => {
+                root.clone_from(git_root);
+                files.push(shell_escape(rel_path));
+            }
+            ItemPayload::File { path, .. } => {
+                files.push(shell_escape(&path.to_string_lossy()));
+            }
+            _ => {}
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "cd {} && hunk diff -- {}",
+        shell_escape(&root.to_string_lossy()),
+        files.join(" ")
+    ))
+}
+
 fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf> {
     match &item.payload {
         ItemPayload::File { path, .. }
@@ -909,6 +974,33 @@ mod tests {
         assert_eq!(
             execute_action(&ctx, &branch, ActionKind::CompareWithHunk).unwrap(),
             ExecOutcome::RunInCurrentTerminal("cd /repo && hunk diff main".into())
+        );
+    }
+
+    #[test]
+    fn batch_paste_and_hunk_diff_work_for_multiple_items() {
+        let a = make_item(
+            ItemKind::File,
+            ItemPayload::File {
+                path: PathBuf::from("/repo/src/a.rs"),
+                display_path: "src/a.rs".into(),
+            },
+        );
+        let b = make_item(
+            ItemKind::File,
+            ItemPayload::File {
+                path: PathBuf::from("/repo/src/b.rs"),
+                display_path: "src/b.rs".into(),
+            },
+        );
+        let refs = [&a, &b];
+        assert_eq!(
+            batch_paste_string(&test_ctx(true), &refs).as_deref(),
+            Some("@src/a.rs @src/b.rs ")
+        );
+        assert_eq!(
+            batch_hunk_diff_command(&test_ctx(false), &refs).as_deref(),
+            Some("cd /repo && hunk diff -- /repo/src/a.rs /repo/src/b.rs")
         );
     }
 }

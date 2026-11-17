@@ -1,6 +1,8 @@
 //! Application state machine, background loaders, and event loop.
 
-use crate::actions::{ExecOutcome, actions_for_item, execute_action};
+use crate::actions::{
+    ExecOutcome, actions_for_item, batch_hunk_diff_command, execute_action, execute_batch_default,
+};
 use crate::fuzzy::FuzzyEngine;
 use crate::model::{
     ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemPayload, LauncherItem,
@@ -61,6 +63,7 @@ pub struct App {
     selected: usize,
     scroll_offset: usize,
     collapsed_keys: HashSet<String>,
+    marked_ids: HashSet<String>,
 
     cache: HashMap<CacheKey, Vec<LauncherItem>>,
     loading_key: Option<CacheKey>,
@@ -112,6 +115,7 @@ impl App {
             selected: 0,
             scroll_offset: 0,
             collapsed_keys: HashSet::new(),
+            marked_ids: HashSet::new(),
             cache: HashMap::new(),
             loading_key: None,
             load_tx,
@@ -185,6 +189,7 @@ impl App {
                     selected: self.selected,
                     scroll_offset: self.scroll_offset,
                     collapsed_keys: &self.collapsed_keys,
+                    marked_ids: &self.marked_ids,
                     show_preview: self.show_preview,
                     preview: &self.preview,
                     actions_open: self.actions_open,
@@ -386,6 +391,10 @@ impl App {
 
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
+                KeyCode::Char(' ') => {
+                    self.toggle_mark_and_advance(1);
+                    return;
+                }
                 KeyCode::Char('c') => {
                     self.should_quit = true;
                     return;
@@ -452,9 +461,21 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Esc => self.should_quit = true,
+            KeyCode::Esc => {
+                if self.marked_ids.is_empty() {
+                    self.should_quit = true;
+                } else {
+                    self.marked_ids.clear();
+                }
+            }
             KeyCode::Tab => self.switch_tab(self.active_tab.next()),
             KeyCode::BackTab => self.switch_tab(self.active_tab.prev()),
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.toggle_mark_and_advance(-1);
+            }
+            KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.toggle_mark_and_advance(1);
+            }
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
             KeyCode::PageUp => self.move_selection(-10),
@@ -588,7 +609,18 @@ impl App {
         }
         self.active_tab = tab;
         self.actions_open = false;
+        self.marked_ids.clear();
         self.activate_current_tab();
+    }
+
+    fn toggle_mark_and_advance(&mut self, delta: isize) {
+        let Some(id) = self.selected_item().map(|i| i.id.clone()) else {
+            return;
+        };
+        if !self.marked_ids.remove(&id) {
+            self.marked_ids.insert(id);
+        }
+        self.move_selection(delta);
     }
 
     fn switch_file_mode(&mut self, mode: FileSubMode) {
@@ -687,6 +719,39 @@ impl App {
     }
 
     fn run_default_action(&mut self) {
+        if !self.marked_ids.is_empty() {
+            let marked: Vec<&LauncherItem> = self
+                .items
+                .iter()
+                .filter(|i| self.marked_ids.contains(&i.id))
+                .collect();
+            if !marked.is_empty() {
+                if self.active_tab == TabId::Git
+                    && let Some(cmd) = batch_hunk_diff_command(&self.ctx, &marked)
+                {
+                    self.pending_terminal_cmd = Some(cmd);
+                    self.should_quit = true;
+                    return;
+                }
+                match execute_batch_default(&self.ctx, &marked) {
+                    Ok(ExecOutcome::CloseLauncher) => self.should_quit = true,
+                    Ok(ExecOutcome::RunInCurrentTerminal(cmd)) => {
+                        self.pending_terminal_cmd = Some(cmd);
+                        self.should_quit = true;
+                    }
+                    Ok(ExecOutcome::StayOpen) => {
+                        self.marked_ids.clear();
+                        self.cache.remove(&self.current_cache_key());
+                        self.activate_current_tab();
+                    }
+                    Err(err) => {
+                        self.status_message = Some(format!("Error: {err}"));
+                    }
+                }
+                return;
+            }
+        }
+
         let Some(item) = self.selected_item().cloned() else {
             return;
         };

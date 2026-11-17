@@ -47,6 +47,7 @@ pub struct UiState<'a> {
     pub selected: usize,
     pub scroll_offset: usize,
     pub collapsed_keys: &'a HashSet<String>,
+    pub marked_ids: &'a HashSet<String>,
     pub show_preview: bool,
     pub preview: &'a PreviewContent,
     pub actions_open: bool,
@@ -249,7 +250,12 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
         Span::styled("▏", Style::default().fg(t.accent)),
     ];
 
-    if state.is_loading {
+    if !state.marked_ids.is_empty() {
+        spans.push(Span::styled(
+            format!("  [{} marked]", state.marked_ids.len()),
+            Style::default().fg(t.green).add_modifier(Modifier::BOLD),
+        ));
+    } else if state.is_loading {
         spans.push(Span::styled(
             "  ⟳ loading…",
             Style::default().fg(t.yellow),
@@ -358,11 +364,29 @@ fn build_list_item<'a>(
     let row_bg = if is_selected { t.surface0 } else { t.panel_bg };
 
     let mut spans = Vec::new();
-    let sel_bar = if is_selected { "▌" } else { " " };
+    let is_marked = state.marked_ids.contains(&item.id);
+    let sel_bar = if is_selected {
+        "▌"
+    } else if is_marked {
+        "┃"
+    } else {
+        " "
+    };
     spans.push(Span::styled(
         sel_bar,
-        Style::default().bg(row_bg).fg(t.accent),
+        Style::default()
+            .bg(row_bg)
+            .fg(if is_marked { t.green } else { t.accent }),
     ));
+    if is_marked {
+        spans.push(Span::styled(
+            "✓ ",
+            Style::default()
+                .bg(row_bg)
+                .fg(t.green)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
 
     // Indentation (used by `C-b g` Agents tree)
     if item.indent > 0 {
@@ -729,6 +753,7 @@ mod tests {
             selected: 0,
             scroll_offset: 0,
             collapsed_keys: &collapsed,
+            marked_ids: &collapsed,
             show_preview: true,
             preview: &preview,
             actions_open: false,
