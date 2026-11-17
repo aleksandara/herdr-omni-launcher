@@ -16,7 +16,7 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
     let browser = &cfg.tools.file_browser;
     let tilish = cfg.uses_tilish();
 
-    match &item.payload {
+    let mut actions = match &item.payload {
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => vec![
             ActionEntry {
                 kind: ActionKind::PasteToPane,
@@ -573,6 +573,52 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+    };
+
+    let ctx_tag = item_context_tag(item);
+    for (idx, ca) in cfg.custom_actions.iter().enumerate() {
+        if ca.label.trim().is_empty() || ca.command.trim().is_empty() {
+            continue;
+        }
+        let matches_ctx = if ca.contexts.is_empty() {
+            matches!(ctx_tag, "file" | "dir")
+        } else {
+            ca.contexts
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case("all") || c.eq_ignore_ascii_case(ctx_tag))
+        };
+        if matches_ctx {
+            actions.push(ActionEntry {
+                kind: ActionKind::CustomAction(idx),
+                label: ca.label.clone(),
+                shortcut: if ca.shortcut.is_empty() {
+                    ""
+                } else {
+                    "custom"
+                },
+                icon: "",
+                is_default: false,
+            });
+        }
+    }
+
+    actions
+}
+
+fn item_context_tag(item: &LauncherItem) -> &'static str {
+    match &item.payload {
+        ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => "file",
+        ItemPayload::Dir { .. } | ItemPayload::GitWorktree { .. } => "dir",
+        ItemPayload::GitFile { .. }
+        | ItemPayload::GitBranch { .. }
+        | ItemPayload::GitCommit { .. }
+        | ItemPayload::GitDiffExpr { .. } => "git",
+        ItemPayload::Pane { .. } | ItemPayload::Tab { .. } | ItemPayload::Workspace { .. } => {
+            "pane"
+        }
+        ItemPayload::Command { .. } | ItemPayload::HistoryCmd { .. } | ItemPayload::Host { .. } => {
+            "command"
+        }
     }
 }
 
@@ -918,7 +964,39 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
+        ActionKind::CustomAction(idx) => {
+            if let Some(ca) = ctx.config.custom_actions.get(idx) {
+                let dir = dir_path(item, &ctx.cwd).unwrap_or_else(|| ctx.cwd.clone());
+                let cmd = render_custom_command(ctx, item, &ca.command, &dir);
+                return launch_command_at(ctx, ca.target, &dir, &cmd);
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
     }
+}
+
+fn render_custom_command(ctx: &AppContext, item: &LauncherItem, template: &str, dir: &Path) -> String {
+    let path_str = file_or_dir_path(item).map_or_else(
+        || shell_escape(&dir.to_string_lossy()),
+        |p| shell_escape(&p.to_string_lossy()),
+    );
+    let dir_str = shell_escape(&dir.to_string_lossy());
+    let file_str = file_or_dir_path(item)
+        .and_then(|p| p.file_name().map(|n| shell_escape(&n.to_string_lossy())))
+        .unwrap_or_default();
+    let git_root_str = shell_escape(&git_root_of(item, &ctx.cwd).to_string_lossy());
+    let branch_str = match &item.payload {
+        ItemPayload::GitBranch { name, .. } => shell_escape(name),
+        ItemPayload::GitWorktree { branch, .. } => shell_escape(branch),
+        _ => String::new(),
+    };
+
+    expand_env_vars(template)
+        .replace("{path}", &path_str)
+        .replace("{dir}", &dir_str)
+        .replace("{file}", &file_str)
+        .replace("{git_root}", &git_root_str)
+        .replace("{branch}", &branch_str)
 }
 
 /// Launch `cmd` in `cwd` using the specified [`LaunchTarget`].
@@ -1369,5 +1447,45 @@ mod tests {
         let actions = actions_for_item(&dir, &cfg);
         assert!(actions.iter().any(|a| a.kind == ActionKind::NewPaneInDir));
         assert!(!actions.iter().any(|a| a.kind == ActionKind::SplitPaneRightInDir));
+    }
+
+    #[test]
+    fn custom_actions_filter_by_context_and_expand_placeholders() {
+        let mut cfg = LauncherConfig::default();
+        cfg.custom_actions.push(crate::config::CustomActionConfig {
+            label: "Open in yazi".into(),
+            command: "yazi {dir}".into(),
+            contexts: vec!["dir".into()],
+            target: LaunchTarget::Popup,
+            shortcut: String::new(),
+        });
+        let dir = make_item(
+            ItemKind::Dir,
+            ItemPayload::Dir {
+                path: PathBuf::from("/repo/my dir"),
+                display_path: "my dir".into(),
+            },
+        );
+        let file = make_item(
+            ItemKind::File,
+            ItemPayload::File {
+                path: PathBuf::from("/repo/a.rs"),
+                display_path: "a.rs".into(),
+            },
+        );
+        assert!(actions_for_item(&dir, &cfg)
+            .iter()
+            .any(|a| a.label == "Open in yazi"));
+        assert!(!actions_for_item(&file, &cfg)
+            .iter()
+            .any(|a| a.label == "Open in yazi"));
+
+        let mut ctx = test_ctx(false);
+        ctx.config = cfg;
+        let outcome = execute_action(&ctx, &dir, ActionKind::CustomAction(0)).unwrap();
+        assert_eq!(
+            outcome,
+            ExecOutcome::RunInCurrentTerminal("cd '/repo/my dir' && yazi '/repo/my dir'".into())
+        );
     }
 }

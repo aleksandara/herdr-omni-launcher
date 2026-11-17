@@ -71,4 +71,11 @@ popup_commands_target = "popup"
 [layout]
 pane_strategy = "auto" # "auto" | "tilish" | "split_right" | "split_down"
 tilish_action = "herdr-tilish.new-pane"
+
+# Add custom actions for any item context ("file", "dir", "git", "pane", "all"):
+# [[custom_actions]]
+# label = "Open in yazi"
+# command = "yazi {dir}"
+# contexts = ["dir"]
+# target = "pane"      # "popup" | "pane" | "tab"
 ```

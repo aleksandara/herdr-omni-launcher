@@ -678,10 +678,6 @@ fn render_actions_modal(
                     Style::default().bg(bg).fg(t.accent),
                 ),
                 Span::styled(
-                    format!("{} ", pad_icon_cell(act.icon)),
-                    Style::default().bg(bg).fg(t.accent),
-                ),
-                Span::styled(
                     act.label.as_str(),
                     Style::default().bg(bg).fg(t.text).add_modifier(if sel {
                         Modifier::BOLD
@@ -771,16 +767,6 @@ pub fn compute_scroll_offset(selected: usize, current: usize, height: usize, tot
         offset = selected + 1 - height;
     }
     offset
-}
-
-fn pad_icon_cell(icon: &str) -> String {
-    let ch = icon.chars().next().unwrap_or('•');
-    match ch {
-        '▸' | '▾' | '▶' | '◫' | '⬓' | '▣' | '▤' | '✓' | '✕' | '±' | '✦' | '●' | '○' | '•' => {
-            format!("{ch} ")
-        }
-        _ => ch.to_string(),
-    }
 }
 
 #[cfg(test)]

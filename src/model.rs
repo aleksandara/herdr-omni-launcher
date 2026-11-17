@@ -446,6 +446,7 @@ pub enum ActionKind {
     CompareWithHunkIn(LaunchTarget),
     OpenHunkCommitShowIn(LaunchTarget),
     PasteGitValue,
+    CustomAction(usize),
 }
 
 /// An entry in the Actions Popover.
@@ -454,6 +455,7 @@ pub struct ActionEntry {
     pub kind: ActionKind,
     pub label: String,
     pub shortcut: &'static str,
+    #[allow(dead_code)]
     pub icon: &'static str,
     pub is_default: bool,
 }

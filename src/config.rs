@@ -33,6 +33,21 @@ pub struct LauncherConfig {
     pub tools: ToolsConfig,
     pub launch: LaunchConfig,
     pub layout: LayoutConfig,
+    pub custom_actions: Vec<CustomActionConfig>,
+}
+
+/// User-defined action entry added via `[[custom_actions]]` in `config.toml`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CustomActionConfig {
+    pub label: String,
+    pub command: String,
+    /// Contexts where this action appears: `file`, `dir`, `git`, `pane`, `all`.
+    pub contexts: Vec<String>,
+    /// Launch target: `popup` (default), `pane`, or `tab`.
+    pub target: LaunchTarget,
+    /// Optional shortcut hint displayed in the Actions popover.
+    pub shortcut: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
