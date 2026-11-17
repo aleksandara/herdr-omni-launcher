@@ -20,6 +20,9 @@ const SOCKET_TIMEOUT: Duration = Duration::from_millis(1200);
 #[serde(default)]
 pub struct Snapshot {
     pub workspaces: Vec<WorkspaceInfo>,
+    pub tabs: Vec<TabInfo>,
+    pub panes: Vec<PaneInfo>,
+    pub agents: Vec<PaneInfo>,
     pub focused_workspace_id: Option<String>,
     pub focused_tab_id: Option<String>,
     pub focused_pane_id: Option<String>,
@@ -34,6 +37,7 @@ pub struct WorkspaceInfo {
     pub cwd: String,
     pub focused: bool,
     pub active: bool,
+    pub active_tab_id: Option<String>,
     pub tabs: Vec<TabInfo>,
     pub git_branch: Option<String>,
     pub branch: Option<String>,
@@ -62,7 +66,10 @@ pub struct PaneInfo {
     pub title: String,
     pub name: String,
     pub label: String,
+    pub terminal_title_stripped: String,
+    pub terminal_title: String,
     pub cwd: String,
+    pub foreground_cwd: String,
     pub focused: bool,
     pub active: bool,
     pub agent: Option<String>,
@@ -147,7 +154,9 @@ impl PaneInfo {
             self.agent_name.as_deref(),
             Some(self.name.as_str()),
             Some(self.label.as_str()),
+            Some(self.terminal_title_stripped.as_str()),
             Some(self.title.as_str()),
+            Some(self.terminal_title.as_str()),
             self.process_name.as_deref(),
             self.command.as_deref(),
         ]
@@ -289,7 +298,8 @@ impl HerdrClient {
 
     pub fn session_snapshot(&self) -> Result<Snapshot> {
         let val = self.call("session.snapshot", json!({}), &["api", "snapshot"])?;
-        let snap: Snapshot = serde_json::from_value(val).unwrap_or_default();
+        let inner = val.get("snapshot").cloned().unwrap_or(val);
+        let snap: Snapshot = serde_json::from_value(inner).unwrap_or_default();
         Ok(snap)
     }
 

@@ -67,6 +67,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
     let constraints = if has_sub_bar {
         vec![
             Constraint::Length(1), // Top tab bar
+            Constraint::Length(1), // Spacer between top-bar and sub-bar
             Constraint::Length(1), // Sub-bar
             Constraint::Length(3), // Search input
             Constraint::Min(4),    // List + Preview
@@ -87,7 +88,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
         .split(area);
 
     let (tab_area, sub_area, search_area, body_area, footer_area) = if has_sub_bar {
-        (chunks[0], Some(chunks[1]), chunks[2], chunks[3], chunks[4])
+        (chunks[0], Some(chunks[2]), chunks[3], chunks[4], chunks[5])
     } else {
         (chunks[0], None, chunks[1], chunks[2], chunks[3])
     };
@@ -459,15 +460,15 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
     };
 
     let block = Block::default()
-        .title(Span::styled(title, Style::default().fg(t.accent)))
+        .title(Span::styled(title, Style::default().fg(t.accent).add_modifier(Modifier::BOLD)))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(t.border))
-        .style(Style::default().bg(t.surface_dim));
+        .style(Style::default().bg(t.panel_bg));
 
     let text = state.preview.lines.join("\n");
     let para = Paragraph::new(text)
         .block(block)
-        .style(Style::default().fg(t.subtext0).bg(t.surface_dim))
+        .style(Style::default().fg(t.text).bg(t.panel_bg))
         .wrap(Wrap { trim: false });
 
     frame.render_widget(para, area);

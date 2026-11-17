@@ -1,7 +1,8 @@
 //! Agents & Workspaces indented tree provider (replicates `C-b g` layout).
 
-use crate::herdr::{PaneInfo, Snapshot};
+use crate::herdr::{PaneInfo, Snapshot, TabInfo};
 use crate::model::{AppContext, ItemKind, ItemPayload, LauncherItem, StatusTone};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,7 +46,53 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
     let mut items = Vec::new();
     let has_icon_font = has_herdr_agent_font();
 
+    // Index flat panes & agents by tab_id (deduped by pane_id, preferring `agents` metadata).
+    let mut panes_by_tab: HashMap<String, Vec<PaneInfo>> = HashMap::new();
+    let mut seen_panes: HashMap<(String, String), usize> = HashMap::new();
+    for pane in snap.panes.iter().chain(snap.agents.iter()) {
+        let key = (pane.tab_id.clone(), pane.pane_id.clone());
+        let list = panes_by_tab.entry(pane.tab_id.clone()).or_default();
+        if let Some(&idx) = seen_panes.get(&key) {
+            list[idx] = pane.clone();
+        } else {
+            seen_panes.insert(key, list.len());
+            list.push(pane.clone());
+        }
+    }
+
+    // Index flat tabs by workspace_id.
+    let mut tabs_by_ws: HashMap<String, Vec<TabInfo>> = HashMap::new();
+    for tab in &snap.tabs {
+        tabs_by_ws
+            .entry(tab.workspace_id.clone())
+            .or_default()
+            .push(tab.clone());
+    }
+
     for ws in &snap.workspaces {
+        let ws_tabs: Vec<TabInfo> = if ws.tabs.is_empty() {
+            tabs_by_ws.remove(&ws.workspace_id).unwrap_or_default()
+        } else {
+            ws.tabs.clone()
+        };
+
+        let inferred_cwd = if ws.cwd.is_empty() {
+            ws_tabs
+                .iter()
+                .flat_map(|t| {
+                    if t.panes.is_empty() {
+                        panes_by_tab.get(&t.tab_id).cloned().unwrap_or_default()
+                    } else {
+                        t.panes.clone()
+                    }
+                })
+                .find(|p| !p.cwd.is_empty())
+                .map(|p| p.cwd)
+                .unwrap_or_default()
+        } else {
+            ws.cwd.clone()
+        };
+
         let ws_key = format!("ws:{}", ws.workspace_id);
         let ws_focused = ws.focused
             || snap
@@ -53,19 +100,19 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 .as_deref()
                 .is_some_and(|id| id == ws.workspace_id);
         let ws_branch = ws.branch_name().unwrap_or("").to_string();
-        let ws_cwd = PathBuf::from(&ws.cwd);
+        let ws_cwd = PathBuf::from(&inferred_cwd);
 
         items.push(LauncherItem {
             id: ws_key.clone(),
             kind: ItemKind::Workspace,
             title: ws.display_name().to_string(),
-            subtitle: shorten_home(&ws.cwd),
+            subtitle: shorten_home(&inferred_cwd),
             meta: ws_branch.clone(),
             shortcut: None,
             indent: 0,
             tree_key: Some(ws_key.clone()),
             parent_keys: Vec::new(),
-            has_children: !ws.tabs.is_empty(),
+            has_children: !ws_tabs.is_empty(),
             is_focused: ws_focused,
             status_glyph: None,
             status_tone: if ws_focused {
@@ -74,7 +121,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 StatusTone::Normal
             },
             icon: "▣".to_string(),
-            search_extra: format!("workspace {} {} {}", ws.workspace_id, ws.cwd, ws_branch),
+            search_extra: format!("workspace {} {} {}", ws.workspace_id, inferred_cwd, ws_branch),
             score_boost: if ws_focused { 10 } else { 0 },
             payload: ItemPayload::Workspace {
                 workspace_id: ws.workspace_id.clone(),
@@ -82,7 +129,13 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
             },
         });
 
-        for tab in &ws.tabs {
+        for tab in &ws_tabs {
+            let tab_panes: Vec<PaneInfo> = if tab.panes.is_empty() {
+                panes_by_tab.get(&tab.tab_id).cloned().unwrap_or_default()
+            } else {
+                tab.panes.clone()
+            };
+
             let tab_key = format!("tab:{}", tab.tab_id);
             let tab_focused = tab.focused
                 || snap
@@ -105,7 +158,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 indent: 1,
                 tree_key: Some(tab_key.clone()),
                 parent_keys: vec![ws_key.clone()],
-                has_children: !tab.panes.is_empty(),
+                has_children: !tab_panes.is_empty(),
                 is_focused: tab_focused,
                 status_glyph: None,
                 status_tone: if tab_focused {
@@ -129,7 +182,7 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
                 },
             });
 
-            for pane in &tab.panes {
+            for pane in &tab_panes {
                 let pane_focused = pane.focused
                     || snap
                         .focused_pane_id
@@ -344,6 +397,7 @@ mod tests {
                 }],
                 ..WorkspaceInfo::default()
             }],
+            ..Snapshot::default()
         };
 
         let items = build_tree(&snap);
@@ -354,6 +408,42 @@ mod tests {
         assert_eq!(items[1].kind, ItemKind::Tab);
         assert_eq!(items[2].indent, 2);
         assert_eq!(items[2].kind, ItemKind::Agent);
+        assert_eq!(items[2].status_glyph, Some("◐"));
+    }
+
+    #[test]
+    fn builds_tree_from_flat_herdr_snapshot() {
+        let snap = Snapshot {
+            workspaces: vec![WorkspaceInfo {
+                workspace_id: "w1".into(),
+                label: "herdr-omni".into(),
+                ..WorkspaceInfo::default()
+            }],
+            tabs: vec![TabInfo {
+                tab_id: "w1:t1".into(),
+                workspace_id: "w1".into(),
+                label: "1 · main".into(),
+                number: Some(1),
+                ..TabInfo::default()
+            }],
+            agents: vec![PaneInfo {
+                pane_id: "w1:p1".into(),
+                tab_id: "w1:t1".into(),
+                workspace_id: "w1".into(),
+                agent: Some("agy".into()),
+                agent_status: Some("working".into()),
+                cwd: "/tmp/herdr-omni".into(),
+                label: "Launcher".into(),
+                ..PaneInfo::default()
+            }],
+            ..Snapshot::default()
+        };
+
+        let items = build_tree(&snap);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].title, "herdr-omni");
+        assert_eq!(items[1].title, "1 · main");
+        assert_eq!(items[2].title, "Launcher");
         assert_eq!(items[2].status_glyph, Some("◐"));
     }
 }
