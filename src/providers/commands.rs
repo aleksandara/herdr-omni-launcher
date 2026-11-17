@@ -136,7 +136,7 @@ fn load_user_commands(items: &mut Vec<LauncherItem>) {
             kind: ItemKind::Command,
             title: title.clone(),
             subtitle: command_str.clone(),
-            meta: kind_str,
+            meta: kind_str.clone(),
             shortcut,
             indent: 0,
             tree_key: None,
@@ -150,6 +150,7 @@ fn load_user_commands(items: &mut Vec<LauncherItem>) {
             score_boost: 30,
             payload: ItemPayload::Command {
                 action_name: title,
+                command_type: kind_str,
                 shell_command,
                 plugin_action,
                 herdr_subcommand: None,
@@ -222,6 +223,7 @@ fn load_plugin_actions(ctx: &AppContext, items: &mut Vec<LauncherItem>) {
             score_boost: 15,
             payload: ItemPayload::Command {
                 action_name: title,
+                command_type: "plugin".to_string(),
                 shell_command: None,
                 plugin_action: Some((plugin_id, action_id)),
                 herdr_subcommand: None,
@@ -291,6 +293,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
             score_boost: if cli_args.is_some() { 5 } else { 0 },
             payload: ItemPayload::Command {
                 action_name: title,
+                command_type: "herdr".to_string(),
                 shell_command: None,
                 plugin_action: None,
                 herdr_subcommand: cli_args,
@@ -341,6 +344,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
                 score_boost: 5,
                 payload: ItemPayload::Command {
                     action_name: title,
+                    command_type: "herdr".to_string(),
                     shell_command: None,
                     plugin_action: None,
                     herdr_subcommand: Some(args.iter().map(|s| (*s).to_string()).collect()),

@@ -252,6 +252,7 @@ pub enum ItemPayload {
     },
     Command {
         action_name: String,
+        command_type: String,
         shell_command: Option<String>,
         plugin_action: Option<(String, String)>,
         herdr_subcommand: Option<Vec<String>>,

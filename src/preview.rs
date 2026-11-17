@@ -106,6 +106,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             plugin_action,
             herdr_subcommand,
             description,
+            ..
         } => {
             let mut lines = vec![
                 Line::from(format!("Command:  {action_name}")),

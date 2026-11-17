@@ -84,6 +84,7 @@ pub struct App {
     regions: UiRegions,
     needs_redraw: bool,
     should_quit: bool,
+    pending_terminal_cmd: Option<String>,
 }
 
 impl App {
@@ -130,6 +131,7 @@ impl App {
             regions: UiRegions::default(),
             needs_redraw: true,
             should_quit: false,
+            pending_terminal_cmd: None,
         };
         app.activate_current_tab();
         app
@@ -152,6 +154,13 @@ impl App {
             DisableMouseCapture
         )?;
         terminal.show_cursor()?;
+
+        if let Some(cmd) = self.pending_terminal_cmd.take() {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .current_dir(&self.ctx.cwd)
+                .status();
+        }
         res
     }
 
@@ -723,6 +732,10 @@ impl App {
         }
         match execute_action(&self.ctx, &item, kind) {
             Ok(ExecOutcome::CloseLauncher) => self.should_quit = true,
+            Ok(ExecOutcome::RunInCurrentTerminal(cmd)) => {
+                self.pending_terminal_cmd = Some(cmd);
+                self.should_quit = true;
+            }
             Ok(ExecOutcome::StayOpen) => {
                 self.cache.remove(&self.current_cache_key());
                 self.activate_current_tab();

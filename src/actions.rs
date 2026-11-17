@@ -326,11 +326,12 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
     }
 }
 
-/// Outcome of executing an action: whether the launcher should exit or stay open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Outcome of executing an action: whether the launcher should exit, stay open, or hand off the popup TTY.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExecOutcome {
     CloseLauncher,
     StayOpen,
+    RunInCurrentTerminal(String),
 }
 
 /// Execute `action` on `item`.
@@ -470,6 +471,7 @@ pub fn execute_action(
         }
         ActionKind::RunCommand => {
             if let ItemPayload::Command {
+                command_type,
                 shell_command,
                 plugin_action,
                 herdr_subcommand,
@@ -483,13 +485,24 @@ pub fn execute_action(
                     ctx.client.cli_run(&refs)?;
                 } else if let Some(cmd) = shell_command {
                     let expanded = expand_env_vars(cmd);
-                    let _ = Command::new("sh")
-                        .args(["-c", &expanded])
-                        .current_dir(&ctx.cwd)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn();
+                    if command_type == "popup" {
+                        return Ok(ExecOutcome::RunInCurrentTerminal(expanded));
+                    } else if command_type == "pane" {
+                        let new_pane = ctx.client.pane_split(
+                            ctx.caller_pane_id.as_deref(),
+                            "right",
+                            &ctx.cwd,
+                        )?;
+                        ctx.client.pane_run(&new_pane, &format!("{expanded}; exit"))?;
+                    } else {
+                        let _ = Command::new("sh")
+                            .args(["-c", &expanded])
+                            .current_dir(&ctx.cwd)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn();
+                    }
                 }
             }
             Ok(ExecOutcome::CloseLauncher)
