@@ -477,6 +477,26 @@ impl HerdrClient {
         self.cli_run(&["tab", "close", tab_id])
     }
 
+    pub fn tab_rename(&self, tab_id: &str, label: &str) -> Result<()> {
+        if self
+            .socket_call("tab.rename", json!({ "tab_id": tab_id, "label": label }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["tab", "rename", tab_id, label])
+    }
+
+    pub fn pane_rename(&self, pane_id: &str, label: &str) -> Result<()> {
+        if self
+            .socket_call("pane.rename", json!({ "pane_id": pane_id, "label": label }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["pane", "rename", pane_id, label])
+    }
+
     pub fn pane_split(&self, pane_id: Option<&str>, direction: &str, cwd: &Path) -> Result<String> {
         let cwd_str = cwd.to_string_lossy();
         let mut args = vec!["pane", "split", "--direction", direction, "--cwd", &cwd_str, "--focus"];

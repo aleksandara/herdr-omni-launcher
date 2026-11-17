@@ -5,8 +5,8 @@ use crate::actions::{
 };
 use crate::fuzzy::FuzzyEngine;
 use crate::model::{
-    ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemPayload, LauncherItem,
-    ScopeFilter, TabId,
+    ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemKind, ItemPayload,
+    LauncherItem, ScopeFilter, StatusTone, TabId,
 };
 use crate::mru::MruStore;
 use crate::preview::{PreviewContent, load_preview};
@@ -27,7 +27,7 @@ use ratatui::backend::CrosstermBackend;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum CacheKey {
@@ -44,6 +44,21 @@ enum CacheKey {
 struct LoadResult {
     key: CacheKey,
     items: Vec<LauncherItem>,
+    is_live_refresh: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RenameState {
+    target_id: String,
+    is_tab: bool,
+    input: String,
+}
+
+#[derive(Clone, Debug)]
+struct CloseConfirm {
+    target_id: String,
+    is_tab: bool,
+    label: String,
 }
 
 struct PreviewResult {
@@ -90,6 +105,9 @@ pub struct App {
     action_selected: usize,
 
     status_message: Option<String>,
+    rename_state: Option<RenameState>,
+    close_confirm: Option<CloseConfirm>,
+    last_refresh: Instant,
     regions: UiRegions,
     needs_redraw: bool,
     should_quit: bool,
@@ -140,6 +158,9 @@ impl App {
             filtered_actions: Vec::new(),
             action_selected: 0,
             status_message: None,
+            rename_state: None,
+            close_confirm: None,
+            last_refresh: Instant::now(),
             regions: UiRegions::default(),
             needs_redraw: true,
             should_quit: false,
@@ -182,8 +203,11 @@ impl App {
     ) -> Result<()> {
         while !self.should_quit {
             self.drain_background();
+            self.maybe_live_refresh();
 
             if self.needs_redraw {
+                let dynamic_status = self.active_footer_prompt();
+                let status_ref = dynamic_status.as_deref().or(self.status_message.as_deref());
                 let state = UiState {
                     theme: &self.theme,
                     active_tab: self.active_tab,
@@ -205,7 +229,7 @@ impl App {
                     action_query: &self.action_query,
                     actions: &self.filtered_actions,
                     action_selected: self.action_selected,
-                    status_message: self.status_message.as_deref(),
+                    status_message: status_ref,
                 };
                 terminal.draw(|f| ui::draw(f, &state, &mut self.regions))?;
                 self.scroll_offset = self.regions.list_scroll_offset;
@@ -240,8 +264,23 @@ impl App {
             }
             self.cache.insert(res.key, res.items);
             if is_current {
+                let prev_id = self.selected_item().map(|i| i.id.clone());
                 self.items = self.cache.get(&res.key).cloned().unwrap_or_default();
                 self.refilter();
+                if res.is_live_refresh {
+                    if let Some(pid) = prev_id
+                        && let Some(pos) = self
+                            .visible
+                            .iter()
+                            .position(|r| self.items[r.item_idx].id == pid)
+                    {
+                        self.selected = pos;
+                    }
+                } else if self.query.trim().is_empty()
+                    && matches!(self.active_tab, TabId::Agents | TabId::All)
+                {
+                    self.selected = pick_smart_default_index(&self.items, &self.visible);
+                }
                 self.trigger_preview();
             }
             self.needs_redraw = true;
@@ -301,8 +340,56 @@ impl App {
 
         std::thread::spawn(move || {
             let items = providers::load_tab(&ctx, tab, file_mode, git_mode, &query);
-            let _ = tx.send(LoadResult { key, items });
+            let _ = tx.send(LoadResult {
+                key,
+                items,
+                is_live_refresh: false,
+            });
         });
+    }
+
+    fn maybe_live_refresh(&mut self) {
+        if !matches!(self.active_tab, TabId::Agents | TabId::All)
+            || self.loading_key.is_some()
+            || self.actions_open
+            || self.rename_state.is_some()
+            || self.close_confirm.is_some()
+            || self.last_refresh.elapsed() < Duration::from_millis(1500)
+        {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        let key = self.current_cache_key();
+        let ctx = self.ctx.clone();
+        let tab = self.active_tab;
+        let file_mode = self.file_mode;
+        let git_mode = self.git_mode;
+        let query = self.query.clone();
+        let tx = self.load_tx.clone();
+        std::thread::spawn(move || {
+            let items = providers::load_tab(&ctx, tab, file_mode, git_mode, &query);
+            let _ = tx.send(LoadResult {
+                key,
+                items,
+                is_live_refresh: true,
+            });
+        });
+    }
+
+    fn active_footer_prompt(&self) -> Option<String> {
+        if let Some(ren) = &self.rename_state {
+            return Some(format!(
+                "Rename: {}▏   [Enter] save · [Esc] cancel",
+                ren.input
+            ));
+        }
+        if let Some(cc) = &self.close_confirm {
+            return Some(format!(
+                "Close '{}'?   [Enter / y] confirm · [Esc / n] cancel",
+                cc.label
+            ));
+        }
+        None
     }
 
     fn spawn_search_load(&mut self) {
@@ -329,6 +416,7 @@ impl App {
             let _ = tx.send(LoadResult {
                 key: CacheKey::Search,
                 items,
+                is_live_refresh: false,
             });
         });
     }
@@ -421,6 +509,15 @@ impl App {
     fn handle_key(&mut self, key: KeyEvent) {
         self.status_message = None;
 
+        if self.rename_state.is_some() {
+            self.handle_rename_key(key);
+            return;
+        }
+        if self.close_confirm.is_some() {
+            self.handle_close_confirm_key(key);
+            return;
+        }
+
         if self.actions_open {
             self.handle_actions_key(key);
             return;
@@ -507,6 +604,14 @@ impl App {
                 }
                 KeyCode::Char('y') => {
                     self.run_quick_action(ActionKind::CopyPath);
+                    return;
+                }
+                KeyCode::Char('r') => {
+                    self.start_inline_rename();
+                    return;
+                }
+                KeyCode::Char('x') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
+                    self.run_quick_action(ActionKind::CloseTarget);
                     return;
                 }
                 _ => {}
@@ -871,6 +976,27 @@ impl App {
             }
             return;
         }
+        if kind == ActionKind::CloseTarget {
+            match &item.payload {
+                ItemPayload::Tab { tab_id, .. } => {
+                    self.close_confirm = Some(CloseConfirm {
+                        target_id: tab_id.clone(),
+                        is_tab: true,
+                        label: item.title.clone(),
+                    });
+                    return;
+                }
+                ItemPayload::Pane { pane_id, .. } => {
+                    self.close_confirm = Some(CloseConfirm {
+                        target_id: pane_id.clone(),
+                        is_tab: false,
+                        label: item.title.clone(),
+                    });
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.mru.record(&item.id);
         match execute_action(&self.ctx, &item, kind) {
             Ok(ExecOutcome::CloseLauncher) => self.should_quit = true,
@@ -891,4 +1017,159 @@ impl App {
 
 fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
+}
+
+impl App {
+    fn start_inline_rename(&mut self) {
+        let Some(item) = self.selected_item().cloned() else {
+            return;
+        };
+        match &item.payload {
+            ItemPayload::Tab { tab_id, .. } => {
+                self.rename_state = Some(RenameState {
+                    target_id: tab_id.clone(),
+                    is_tab: true,
+                    input: item.title,
+                });
+            }
+            ItemPayload::Pane { pane_id, .. } => {
+                self.rename_state = Some(RenameState {
+                    target_id: pane_id.clone(),
+                    is_tab: false,
+                    input: item.title,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_rename_key(&mut self, key: KeyEvent) {
+        let Some(mut ren) = self.rename_state.take() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Enter => {
+                let name = ren.input.trim();
+                if !name.is_empty() {
+                    let res = if ren.is_tab {
+                        self.ctx.client.tab_rename(&ren.target_id, name)
+                    } else {
+                        self.ctx.client.pane_rename(&ren.target_id, name)
+                    };
+                    if let Err(err) = res {
+                        self.status_message = Some(format!("Rename error: {err}"));
+                    } else {
+                        self.cache.remove(&self.current_cache_key());
+                        self.activate_current_tab();
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                ren.input.pop();
+                self.rename_state = Some(ren);
+            }
+            KeyCode::Char(c) => {
+                ren.input.push(c);
+                self.rename_state = Some(ren);
+            }
+            _ => {
+                self.rename_state = Some(ren);
+            }
+        }
+    }
+
+    fn handle_close_confirm_key(&mut self, key: KeyEvent) {
+        let Some(cc) = self.close_confirm.take() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('y' | 'Y') => {
+                let res = if cc.is_tab {
+                    self.ctx.client.tab_close(&cc.target_id)
+                } else {
+                    self.ctx.client.pane_close(&cc.target_id)
+                };
+                if let Err(err) = res {
+                    self.status_message = Some(format!("Close error: {err}"));
+                } else {
+                    self.cache.remove(&self.current_cache_key());
+                    self.activate_current_tab();
+                }
+            }
+            KeyCode::Esc | KeyCode::Char('n' | 'N') => {}
+            _ => {
+                self.close_confirm = Some(cc);
+            }
+        }
+    }
+}
+
+/// Pick the first non-focused `Blocked`/`Done` agent, or first non-focused `Agent`/`Pane`.
+#[must_use]
+pub fn pick_smart_default_index(items: &[LauncherItem], visible: &[VisibleRow]) -> usize {
+    if let Some(pos) = visible.iter().position(|r| {
+        let it = &items[r.item_idx];
+        !it.is_focused
+            && matches!(it.kind, ItemKind::Agent)
+            && matches!(it.status_tone, StatusTone::Blocked | StatusTone::Done)
+    }) {
+        return pos;
+    }
+    if let Some(pos) = visible.iter().position(|r| {
+        let it = &items[r.item_idx];
+        !it.is_focused && matches!(it.kind, ItemKind::Agent | ItemKind::Pane)
+    }) {
+        return pos;
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn dummy_agent(id: &str, focused: bool, tone: StatusTone) -> LauncherItem {
+        LauncherItem {
+            id: id.into(),
+            kind: ItemKind::Agent,
+            title: id.into(),
+            subtitle: String::new(),
+            meta: String::new(),
+            shortcut: None,
+            indent: 2,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: focused,
+            status_glyph: None,
+            status_tone: tone,
+            icon: String::new(),
+            icon_color: None,
+            search_extra: String::new(),
+            score_boost: 0,
+            payload: ItemPayload::Pane {
+                pane_id: id.into(),
+                workspace_id: "w1".into(),
+                cwd: PathBuf::from("/tmp"),
+            },
+        }
+    }
+
+    #[test]
+    fn smart_default_prefers_unfocused_blocked_or_done_agent() {
+        let items = vec![
+            dummy_agent("p1", true, StatusTone::Working),
+            dummy_agent("p2", false, StatusTone::Idle),
+            dummy_agent("p3", false, StatusTone::Blocked),
+        ];
+        let visible: Vec<VisibleRow> = (0..3)
+            .map(|i| VisibleRow {
+                item_idx: i,
+                match_indices: Vec::new(),
+            })
+            .collect();
+        assert_eq!(pick_smart_default_index(&items, &visible), 2);
+    }
 }
