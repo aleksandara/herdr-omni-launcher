@@ -27,6 +27,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -44,7 +45,7 @@ enum CacheKey {
 
 struct LoadResult {
     key: CacheKey,
-    items: Vec<LauncherItem>,
+    items: Arc<Vec<LauncherItem>>,
     is_live_refresh: bool,
 }
 
@@ -80,15 +81,16 @@ pub struct App {
     scope_filter: ScopeFilter,
 
     query: String,
-    items: Vec<LauncherItem>,
+    items: Arc<Vec<LauncherItem>>,
     visible: Vec<VisibleRow>,
     selected: usize,
     scroll_offset: usize,
     collapsed_keys: HashSet<String>,
     marked_ids: HashSet<String>,
 
-    cache: HashMap<CacheKey, Vec<LauncherItem>>,
+    cache: HashMap<CacheKey, Arc<Vec<LauncherItem>>>,
     loading_key: Option<CacheKey>,
+    pending_search_at: Option<Instant>,
     load_tx: Sender<LoadResult>,
     load_rx: Receiver<LoadResult>,
 
@@ -137,7 +139,7 @@ impl App {
             git_mode: GitSubMode::All,
             scope_filter: ScopeFilter::None,
             query: String::new(),
-            items: Vec::new(),
+            items: Arc::new(Vec::new()),
             visible: Vec::new(),
             selected: 0,
             scroll_offset: 0,
@@ -145,6 +147,7 @@ impl App {
             marked_ids: HashSet::new(),
             cache: HashMap::new(),
             loading_key: None,
+            pending_search_at: None,
             load_tx,
             load_rx,
             show_preview,
@@ -205,6 +208,7 @@ impl App {
         while !self.should_quit {
             self.drain_background();
             self.maybe_live_refresh();
+            self.maybe_fire_debounced_search();
 
             if self.needs_redraw {
                 let dynamic_status = self.active_footer_prompt();
@@ -241,7 +245,12 @@ impl App {
                 self.needs_redraw = false;
             }
 
-            if event::poll(Duration::from_millis(25))? {
+            let poll_ms = if self.pending_search_at.is_some() || self.loading_key.is_some() {
+                25
+            } else {
+                120
+            };
+            if event::poll(Duration::from_millis(poll_ms))? {
                 match event::read()? {
                     Event::Key(key) => {
                         self.handle_key(key);
@@ -267,10 +276,10 @@ impl App {
             if self.loading_key == Some(res.key) {
                 self.loading_key = None;
             }
-            self.cache.insert(res.key, res.items);
+            self.cache.insert(res.key, Arc::clone(&res.items));
             if is_current {
                 let prev_id = self.selected_item().map(|i| i.id.clone());
-                self.items = self.cache.get(&res.key).cloned().unwrap_or_default();
+                self.items = res.items;
                 self.refilter();
                 if res.is_live_refresh {
                     if let Some(pid) = prev_id
@@ -293,6 +302,9 @@ impl App {
 
         while let Ok(prev) = self.preview_rx.try_recv() {
             if let Some(key) = prev.cache_key {
+                if self.preview_cache.len() >= 64 {
+                    self.preview_cache.clear();
+                }
                 self.preview_cache.insert(key, prev.content.clone());
             }
             if prev.generation == self.preview_gen {
@@ -322,14 +334,14 @@ impl App {
         }
         let key = self.current_cache_key();
         if let Some(cached) = self.cache.get(&key) {
-            self.items = cached.clone();
+            self.items = Arc::clone(cached);
             self.loading_key = None;
             self.refilter();
             self.trigger_preview();
             return;
         }
 
-        self.items.clear();
+        self.items = Arc::new(Vec::new());
         self.visible.clear();
         self.selected = 0;
         self.scroll_offset = 0;
@@ -344,7 +356,7 @@ impl App {
         let tx = self.load_tx.clone();
 
         std::thread::spawn(move || {
-            let items = providers::load_tab(&ctx, tab, file_mode, git_mode, &query);
+            let items = Arc::new(providers::load_tab(&ctx, tab, file_mode, git_mode, &query));
             let _ = tx.send(LoadResult {
                 key,
                 items,
@@ -354,7 +366,7 @@ impl App {
     }
 
     fn maybe_live_refresh(&mut self) {
-        if !matches!(self.active_tab, TabId::Agents | TabId::All)
+        if self.active_tab != TabId::Agents
             || self.loading_key.is_some()
             || self.actions_open
             || self.rename_state.is_some()
@@ -372,13 +384,22 @@ impl App {
         let query = self.query.clone();
         let tx = self.load_tx.clone();
         std::thread::spawn(move || {
-            let items = providers::load_tab(&ctx, tab, file_mode, git_mode, &query);
+            let items = Arc::new(providers::load_tab(&ctx, tab, file_mode, git_mode, &query));
             let _ = tx.send(LoadResult {
                 key,
                 items,
                 is_live_refresh: true,
             });
         });
+    }
+
+    fn maybe_fire_debounced_search(&mut self) {
+        if let Some(at) = self.pending_search_at
+            && at.elapsed() >= Duration::from_millis(80)
+        {
+            self.pending_search_at = None;
+            self.spawn_search_load();
+        }
     }
 
     fn active_footer_prompt(&self) -> Option<String> {
@@ -399,7 +420,7 @@ impl App {
 
     fn spawn_search_load(&mut self) {
         if self.query.trim().len() < 2 {
-            self.items.clear();
+            self.items = Arc::new(Vec::new());
             self.visible.clear();
             self.selected = 0;
             self.preview = PreviewContent::default();
@@ -411,13 +432,13 @@ impl App {
         let query = self.query.clone();
         let tx = self.load_tx.clone();
         std::thread::spawn(move || {
-            let items = providers::load_tab(
+            let items = Arc::new(providers::load_tab(
                 &ctx,
                 TabId::Search,
                 FileSubMode::Files,
                 GitSubMode::All,
                 &query,
-            );
+            ));
             let _ = tx.send(LoadResult {
                 key: CacheKey::Search,
                 items,
@@ -480,7 +501,7 @@ impl App {
             .last()
             .is_some_and(|i| i.kind == ItemKind::GitDiffExpr)
         {
-            self.items.pop();
+            Arc::make_mut(&mut self.items).pop();
         }
 
         let mut visible: Vec<VisibleRow> = scored.into_iter().map(|(_, r)| r).collect();
@@ -515,8 +536,9 @@ impl App {
                     git_root: root,
                 },
             };
-            let expr_idx = self.items.len();
-            self.items.push(expr_item);
+            let items_mut = Arc::make_mut(&mut self.items);
+            let expr_idx = items_mut.len();
+            items_mut.push(expr_item);
             let row = VisibleRow {
                 item_idx: expr_idx,
                 match_indices: Vec::new(),
@@ -706,7 +728,7 @@ impl App {
             KeyCode::Enter => self.run_default_action(),
             KeyCode::Backspace if self.query.pop().is_some() => {
                 if self.active_tab == TabId::Search {
-                    self.spawn_search_load();
+                    self.pending_search_at = Some(Instant::now());
                 } else {
                     self.refilter();
                     self.trigger_preview();
@@ -729,7 +751,7 @@ impl App {
                 }
                 self.query.push(c);
                 if self.active_tab == TabId::Search {
-                    self.spawn_search_load();
+                    self.pending_search_at = Some(Instant::now());
                 } else {
                     self.refilter();
                     self.trigger_preview();

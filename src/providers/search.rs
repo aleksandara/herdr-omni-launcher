@@ -33,9 +33,11 @@ pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
 /// Pure-Rust recursive case-insensitive search fallback when `rg` is disabled or unavailable.
 #[must_use]
 pub fn native_grep(base_dir: &Path, query: &str) -> Vec<LauncherItem> {
+    use std::io::Read;
     let needle = query.to_ascii_lowercase();
     let mut items = Vec::new();
     let mut stack = vec![base_dir.to_path_buf()];
+    let mut buf = Vec::with_capacity(64 * 1024);
 
     while let Some(dir) = stack.pop() {
         if items.len() >= MAX_MATCHES {
@@ -57,13 +59,20 @@ pub fn native_grep(base_dir: &Path, query: &str) -> Vec<LauncherItem> {
                 stack.push(path);
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else {
+            let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            if bytes.len() > 256 * 1024 || bytes.contains(&0) {
+            if meta.len() > 256 * 1024 {
                 continue;
             }
-            let text = String::from_utf8_lossy(&bytes);
+            let Ok(mut file) = std::fs::File::open(&path) else {
+                continue;
+            };
+            buf.clear();
+            if file.read_to_end(&mut buf).is_err() || buf[..buf.len().min(512)].contains(&0) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&buf);
             let rel = path
                 .strip_prefix(base_dir)
                 .map(|p| p.to_string_lossy().to_string())
