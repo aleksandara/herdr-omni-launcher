@@ -1,7 +1,7 @@
 //! Ratatui UI renderer and hit-test regions for mouse interaction.
 
 use crate::model::{
-    ActionEntry, FileSubMode, GitSubMode, ItemKind, LauncherItem, StatusTone, TabId,
+    ActionEntry, FileSubMode, GitSubMode, ItemKind, LauncherItem, ScopeFilter, StatusTone, TabId,
 };
 use crate::preview::PreviewContent;
 use crate::theme::Theme;
@@ -39,6 +39,7 @@ pub struct UiState<'a> {
     pub active_tab: TabId,
     pub file_mode: FileSubMode,
     pub git_mode: GitSubMode,
+    pub scope_filter: ScopeFilter,
     pub query: &'a str,
     pub is_loading: bool,
     pub is_agent_pane: bool,
@@ -241,14 +242,24 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let mut spans = vec![
-        Span::styled(
-            " ❯ ",
-            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(state.query, Style::default().fg(t.text)),
-        Span::styled("▏", Style::default().fg(t.accent)),
-    ];
+    let mut spans = vec![Span::styled(
+        " ❯ ",
+        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+    )];
+
+    if let Some(badge) = state.scope_filter.badge() {
+        spans.push(Span::styled(
+            format!(" {badge} "),
+            Style::default()
+                .bg(t.surface0)
+                .fg(t.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw(" "));
+    }
+
+    spans.push(Span::styled(state.query, Style::default().fg(t.text)));
+    spans.push(Span::styled("▏", Style::default().fg(t.accent)));
 
     if !state.marked_ids.is_empty() {
         spans.push(Span::styled(
@@ -261,10 +272,19 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
             Style::default().fg(t.yellow),
         ));
     } else if state.query.is_empty() {
-        let hint = if state.is_agent_pane && state.active_tab == TabId::Files {
-            "  Type to search · @agent paste · ^K actions"
-        } else {
-            "  Type to search · Tab switch · ^K actions"
+        let hint = match (state.active_tab, state.scope_filter) {
+            (_, s) if s != ScopeFilter::None => "  Backspace clears filter · Type to search",
+            (TabId::All, _) => "  @ agents · ! blocked · % panes · > cmds · Tab switch",
+            (TabId::Agents, _) => "  @ agents · ! needs you · % panes · $ shells",
+            (TabId::Commands, _) => "  Type to filter · Enter run · ^E new pane",
+            (TabId::Files, _) if state.is_agent_pane => {
+                "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home · @agent"
+            }
+            (TabId::Files, _) => "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home",
+            (TabId::Search, _) => "  Type 2+ chars to grep with rg",
+            (TabId::History, _) => "  Type to filter shell history · Enter paste",
+            (TabId::Git, _) => "  + staged · ~ unstaged · Enter hunk · ^K actions",
+            (TabId::Hosts, _) => "  Type to filter remote hosts · Enter attach",
         };
         spans.push(Span::styled(hint, Style::default().fg(t.overlay0)));
     } else if state.is_agent_pane && state.active_tab == TabId::Files {
@@ -784,6 +804,7 @@ mod tests {
             active_tab: TabId::Files,
             file_mode: FileSubMode::Files,
             git_mode: GitSubMode::All,
+            scope_filter: ScopeFilter::None,
             query: "",
             is_loading: false,
             is_agent_pane: false,

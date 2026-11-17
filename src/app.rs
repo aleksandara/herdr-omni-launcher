@@ -6,7 +6,7 @@ use crate::actions::{
 use crate::fuzzy::FuzzyEngine;
 use crate::model::{
     ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemPayload, LauncherItem,
-    TabId,
+    ScopeFilter, TabId,
 };
 use crate::mru::MruStore;
 use crate::preview::{PreviewContent, load_preview};
@@ -61,6 +61,7 @@ pub struct App {
     active_tab: TabId,
     file_mode: FileSubMode,
     git_mode: GitSubMode,
+    scope_filter: ScopeFilter,
 
     query: String,
     items: Vec<LauncherItem>,
@@ -115,6 +116,7 @@ impl App {
             active_tab: initial_tab,
             file_mode: initial_file_mode,
             git_mode: GitSubMode::All,
+            scope_filter: ScopeFilter::None,
             query: String::new(),
             items: Vec::new(),
             visible: Vec::new(),
@@ -187,6 +189,7 @@ impl App {
                     active_tab: self.active_tab,
                     file_mode: self.file_mode,
                     git_mode: self.git_mode,
+                    scope_filter: self.scope_filter,
                     query: &self.query,
                     is_loading: self.loading_key == Some(self.current_cache_key()),
                     is_agent_pane: self.ctx.is_agent_pane,
@@ -336,7 +339,11 @@ impl App {
         let mut scored: Vec<(i64, VisibleRow)> = Vec::new();
 
         for (idx, item) in self.items.iter().enumerate() {
+            if !self.scope_filter.matches(item) {
+                continue;
+            }
             if !query_active
+                && self.scope_filter == ScopeFilter::None
                 && self.active_tab == TabId::Agents
                 && item
                     .parent_keys
@@ -537,7 +544,21 @@ impl App {
                     self.trigger_preview();
                 }
             }
+            KeyCode::Backspace if self.query.is_empty() && self.scope_filter != ScopeFilter::None => {
+                self.scope_filter = ScopeFilter::None;
+                self.refilter();
+                self.trigger_preview();
+            }
             KeyCode::Char(c) => {
+                if self.query.is_empty()
+                    && self.scope_filter == ScopeFilter::None
+                    && let Some(scope) = ScopeFilter::from_sigil(self.active_tab, c)
+                {
+                    self.scope_filter = scope;
+                    self.refilter();
+                    self.trigger_preview();
+                    return;
+                }
                 self.query.push(c);
                 if self.active_tab == TabId::Search {
                     self.spawn_search_load();
@@ -663,6 +684,7 @@ impl App {
         }
         self.active_tab = tab;
         self.actions_open = false;
+        self.scope_filter = ScopeFilter::None;
         self.marked_ids.clear();
         self.activate_current_tab();
     }

@@ -392,6 +392,73 @@ pub struct ActionEntry {
     pub is_default: bool,
 }
 
+/// Optional sigil scope filter activated by typing a prefix character on an empty query
+/// (inspired by `herdr-bar`: `@`, `!`, `%`, `$`, `>`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScopeFilter {
+    #[default]
+    None,
+    Agents,
+    Blocked,
+    Panes,
+    Shells,
+    Commands,
+    Staged,
+    Unstaged,
+}
+
+impl ScopeFilter {
+    #[must_use]
+    pub const fn badge(self) -> Option<&'static str> {
+        match self {
+            ScopeFilter::None => None,
+            ScopeFilter::Agents => Some("@ agents"),
+            ScopeFilter::Blocked => Some("! needs you"),
+            ScopeFilter::Panes => Some("% panes"),
+            ScopeFilter::Shells => Some("$ shells"),
+            ScopeFilter::Commands => Some("> commands"),
+            ScopeFilter::Staged => Some("+ staged"),
+            ScopeFilter::Unstaged => Some("~ unstaged"),
+        }
+    }
+
+    #[must_use]
+    pub fn from_sigil(tab: TabId, ch: char) -> Option<Self> {
+        match (tab, ch) {
+            (TabId::All | TabId::Agents, '@') => Some(ScopeFilter::Agents),
+            (TabId::All | TabId::Agents, '!') => Some(ScopeFilter::Blocked),
+            (TabId::All | TabId::Agents, '%') => Some(ScopeFilter::Panes),
+            (TabId::All | TabId::Agents, '$') => Some(ScopeFilter::Shells),
+            (TabId::All, '>') => Some(ScopeFilter::Commands),
+            (TabId::Git, '+') => Some(ScopeFilter::Staged),
+            (TabId::Git, '~') => Some(ScopeFilter::Unstaged),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn matches(self, item: &LauncherItem) -> bool {
+        match self {
+            ScopeFilter::None => true,
+            ScopeFilter::Agents => item.kind == ItemKind::Agent,
+            ScopeFilter::Blocked => item.status_tone == StatusTone::Blocked,
+            ScopeFilter::Panes => matches!(item.kind, ItemKind::Pane | ItemKind::Agent),
+            ScopeFilter::Shells => item.kind == ItemKind::Pane,
+            ScopeFilter::Commands => {
+                matches!(item.kind, ItemKind::Command | ItemKind::PluginAction)
+            }
+            ScopeFilter::Staged => matches!(
+                item.payload,
+                ItemPayload::GitFile { staged: true, .. }
+            ),
+            ScopeFilter::Unstaged => matches!(
+                item.payload,
+                ItemPayload::GitFile { staged: false, .. }
+            ),
+        }
+    }
+}
+
 /// Shared runtime context resolved at startup.
 #[derive(Clone, Debug)]
 pub struct AppContext {
@@ -433,4 +500,30 @@ fn find_git_root(dir: &std::path::Path) -> Option<PathBuf> {
         cur = d.parent();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_filter_parses_sigils_per_tab() {
+        assert_eq!(
+            ScopeFilter::from_sigil(TabId::Agents, '@'),
+            Some(ScopeFilter::Agents)
+        );
+        assert_eq!(
+            ScopeFilter::from_sigil(TabId::Agents, '!'),
+            Some(ScopeFilter::Blocked)
+        );
+        assert_eq!(
+            ScopeFilter::from_sigil(TabId::All, '>'),
+            Some(ScopeFilter::Commands)
+        );
+        assert_eq!(
+            ScopeFilter::from_sigil(TabId::Git, '+'),
+            Some(ScopeFilter::Staged)
+        );
+        assert_eq!(ScopeFilter::from_sigil(TabId::Files, '@'), None);
+    }
 }
