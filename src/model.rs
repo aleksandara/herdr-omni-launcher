@@ -229,6 +229,7 @@ pub enum ItemKind {
     GitBranch,
     GitCommit,
     GitWorktree,
+    GitDiffExpr,
     SearchMatch,
     HistoryCmd,
     Host,
@@ -298,6 +299,10 @@ pub enum ItemPayload {
     GitWorktree {
         path: PathBuf,
         branch: String,
+    },
+    GitDiffExpr {
+        expr: String,
+        git_root: PathBuf,
     },
     SearchMatch {
         path: PathBuf,

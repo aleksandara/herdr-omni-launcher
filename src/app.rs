@@ -465,7 +465,61 @@ impl App {
             scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         }
 
-        self.visible = scored.into_iter().map(|(_, r)| r).collect();
+        // Remove any previous synthetic GitDiffExpr item before re-evaluating.
+        if self
+            .items
+            .last()
+            .is_some_and(|i| i.kind == ItemKind::GitDiffExpr)
+        {
+            self.items.pop();
+        }
+
+        let mut visible: Vec<VisibleRow> = scored.into_iter().map(|(_, r)| r).collect();
+
+        if self.active_tab == TabId::Git && query_active {
+            let trimmed = self.query.trim().to_string();
+            let root = self
+                .ctx
+                .git_root
+                .clone()
+                .unwrap_or_else(|| self.ctx.cwd.clone());
+            let expr_item = LauncherItem {
+                id: format!("git_diff_expr:{trimmed}"),
+                kind: ItemKind::GitDiffExpr,
+                title: format!("hunk diff {trimmed}"),
+                subtitle: "Compare custom git diff expression in hunk".to_string(),
+                meta: "hunk".to_string(),
+                shortcut: Some("Enter".to_string()),
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: None,
+                status_tone: StatusTone::Accent,
+                icon: "±".to_string(),
+                icon_color: None,
+                search_extra: String::new(),
+                score_boost: 0,
+                payload: ItemPayload::GitDiffExpr {
+                    expr: trimmed.clone(),
+                    git_root: root,
+                },
+            };
+            let expr_idx = self.items.len();
+            self.items.push(expr_item);
+            let row = VisibleRow {
+                item_idx: expr_idx,
+                match_indices: Vec::new(),
+            };
+            if looks_like_git_diff_expr(&trimmed) {
+                visible.insert(0, row);
+            } else {
+                visible.push(row);
+            }
+        }
+
+        self.visible = visible;
         if self.selected >= self.visible.len() {
             self.selected = self.visible.len().saturating_sub(1);
         }
@@ -1105,6 +1159,19 @@ impl App {
     }
 }
 
+/// Detect whether a Git tab query looks like a git diff expression (`HEAD..main`, `HEAD~3`, etc.).
+#[must_use]
+pub fn looks_like_git_diff_expr(query: &str) -> bool {
+    let q = query.trim();
+    q.contains("..")
+        || q.contains('~')
+        || q.contains('^')
+        || q.contains(" --")
+        || q.starts_with('-')
+        || q.starts_with("HEAD")
+        || q.split_whitespace().count() >= 2
+}
+
 /// Pick the first non-focused `Blocked`/`Done` agent, or first non-focused `Agent`/`Pane`.
 #[must_use]
 pub fn pick_smart_default_index(items: &[LauncherItem], visible: &[VisibleRow]) -> usize {
@@ -1171,5 +1238,15 @@ mod tests {
             })
             .collect();
         assert_eq!(pick_smart_default_index(&items, &visible), 2);
+    }
+
+    #[test]
+    fn detects_git_diff_expressions() {
+        assert!(looks_like_git_diff_expr("HEAD..main"));
+        assert!(looks_like_git_diff_expr("main...feature"));
+        assert!(looks_like_git_diff_expr("HEAD~3"));
+        assert!(looks_like_git_diff_expr("--staged"));
+        assert!(looks_like_git_diff_expr("main feature"));
+        assert!(!looks_like_git_diff_expr("main"));
     }
 }

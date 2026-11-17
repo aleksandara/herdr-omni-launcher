@@ -409,6 +409,22 @@ pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
                 is_default: false,
             },
         ],
+        ItemPayload::GitDiffExpr { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::CompareWithHunk,
+                label: "Run hunk diff with these args".into(),
+                shortcut: "Enter",
+                icon: "±",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygit,
+                label: "Open lazygit".into(),
+                shortcut: "Ctrl+G",
+                icon: "🌿",
+                is_default: false,
+            },
+        ],
         ItemPayload::GitWorktree { .. } => vec![
             ActionEntry {
                 kind: ActionKind::CreateTabInDir,
@@ -765,14 +781,17 @@ pub fn execute_action(
         ActionKind::CompareWithHunk => {
             let dir = git_root_of(item, &ctx.cwd);
             let escaped_dir = shell_escape(&dir.to_string_lossy());
-            let target = match &item.payload {
-                ItemPayload::GitBranch { name, .. } => Some(name.as_str()),
-                ItemPayload::GitCommit { hash, .. } => Some(hash.as_str()),
-                _ => None,
-            };
-            let cmd = match target {
-                Some(t) => format!("cd {escaped_dir} && hunk diff {}", shell_escape(t)),
-                None => format!("cd {escaped_dir} && hunk diff"),
+            let cmd = match &item.payload {
+                ItemPayload::GitBranch { name, .. } => {
+                    format!("cd {escaped_dir} && hunk diff {}", shell_escape(name))
+                }
+                ItemPayload::GitCommit { hash, .. } => {
+                    format!("cd {escaped_dir} && hunk diff {}", shell_escape(hash))
+                }
+                ItemPayload::GitDiffExpr { expr, .. } => {
+                    format!("cd {escaped_dir} && hunk diff {expr}")
+                }
+                _ => format!("cd {escaped_dir} && hunk diff"),
             };
             Ok(ExecOutcome::RunInCurrentTerminal(cmd))
         }
@@ -930,7 +949,8 @@ fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::PathBuf {
     match &item.payload {
         ItemPayload::GitFile { git_root, .. }
         | ItemPayload::GitBranch { git_root, .. }
-        | ItemPayload::GitCommit { git_root, .. } => git_root.clone(),
+        | ItemPayload::GitCommit { git_root, .. }
+        | ItemPayload::GitDiffExpr { git_root, .. } => git_root.clone(),
         ItemPayload::GitWorktree { path, .. } => path.clone(),
         _ => fallback.to_path_buf(),
     }
@@ -1121,6 +1141,22 @@ mod tests {
         assert_eq!(
             batch_hunk_diff_command(&test_ctx(false), &refs).as_deref(),
             Some("cd /repo && hunk diff -- /repo/src/a.rs /repo/src/b.rs")
+        );
+    }
+
+    #[test]
+    fn git_diff_expr_passes_raw_args_to_hunk() {
+        let ctx = test_ctx(false);
+        let expr_item = make_item(
+            ItemKind::GitDiffExpr,
+            ItemPayload::GitDiffExpr {
+                expr: "HEAD..main -- src/".into(),
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        assert_eq!(
+            execute_action(&ctx, &expr_item, ActionKind::CompareWithHunk).unwrap(),
+            ExecOutcome::RunInCurrentTerminal("cd /repo && hunk diff HEAD..main -- src/".into())
         );
     }
 }

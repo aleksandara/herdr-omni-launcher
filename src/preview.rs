@@ -235,6 +235,28 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             tail_to_bottom: false,
             highlight_line: None,
         },
+        ItemPayload::GitDiffExpr { expr, git_root } => {
+            let expr_args: Vec<&str> = expr.split_whitespace().collect();
+            let mut stat_args = vec!["diff", "--stat", "--color=always"];
+            stat_args.extend(expr_args.iter().copied());
+            let mut lines = run_git_preview(git_root, &stat_args);
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            let mut diff_args = vec!["diff", "--color=always"];
+            diff_args.extend(expr_args);
+            lines.extend(run_git_preview(git_root, &diff_args));
+            PreviewContent {
+                title: format!("hunk diff {expr}"),
+                lines: if lines.is_empty() {
+                    vec![Line::from(format!("No diff or invalid git ref: {expr}"))]
+                } else {
+                    lines
+                },
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
     }
 }
 
