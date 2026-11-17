@@ -366,11 +366,19 @@ impl HerdrClient {
     }
 
     pub fn pane_read(&self, pane_id: &str, lines: usize) -> Result<String> {
+        let count = lines.to_string();
         let val = self.call(
             "pane.read",
-            json!({ "pane_id": pane_id, "lines": lines }),
-            &["pane", "read", pane_id],
+            json!({ "pane_id": pane_id, "source": "recent", "lines": lines }),
+            &["pane", "read", pane_id, "--source", "recent", "--lines", &count],
         )?;
+        if let Some(text) = val
+            .get("read")
+            .and_then(|r| r.get("text"))
+            .and_then(Value::as_str)
+        {
+            return Ok(text.to_string());
+        }
         if let Some(text) = val.get("text").and_then(Value::as_str) {
             return Ok(text.to_string());
         }
