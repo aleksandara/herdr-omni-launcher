@@ -1,0 +1,684 @@
+//! Action catalog and execution engine.
+
+use crate::model::{ActionEntry, ActionKind, AppContext, ItemPayload, LauncherItem};
+use anyhow::Result;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Return the ordered list of actions for `item`.
+#[must_use]
+pub fn actions_for_item(item: &LauncherItem) -> Vec<ActionEntry> {
+    match &item.payload {
+        ItemPayload::File { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::PasteToPane,
+                label: "Paste path into pane".into(),
+                shortcut: "Enter",
+                icon: "📋",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenFreshNewPaneRight,
+                label: "Open in fresh (new pane right)".into(),
+                shortcut: "Ctrl+E",
+                icon: "📝",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenFreshNewPaneDown,
+                label: "Open in fresh (new pane down)".into(),
+                shortcut: "",
+                icon: "📝",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenFreshNewTab,
+                label: "Open in fresh (new tab)".into(),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: "Copy full path".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Dir { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::PasteToPane,
+                label: "Paste directory into pane".into(),
+                shortcut: "Enter",
+                icon: "📋",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateTabInDir,
+                label: "Create new tab in directory".into(),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateWorkspaceInDir,
+                label: "Create new workspace in directory".into(),
+                shortcut: "Ctrl+W",
+                icon: "▣",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SplitPaneRightInDir,
+                label: "Split pane right in directory".into(),
+                shortcut: "Ctrl+V",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SplitPaneDownInDir,
+                label: "Split pane down in directory".into(),
+                shortcut: "",
+                icon: "⬓",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenYaziNewPane,
+                label: "Open yazi in new pane".into(),
+                shortcut: "Ctrl+E",
+                icon: "📁",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: "Copy full path".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Workspace { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::FocusTarget,
+                label: "Focus workspace".into(),
+                shortcut: "Enter",
+                icon: "🎯",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::ToggleCollapse,
+                label: "Expand / Collapse".into(),
+                shortcut: "Space",
+                icon: "▾",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateTabInDir,
+                label: "Create new tab in workspace".into(),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCwd,
+                label: "Copy workspace directory".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Tab { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::FocusTarget,
+                label: "Focus tab".into(),
+                shortcut: "Enter",
+                icon: "🎯",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::ToggleCollapse,
+                label: "Expand / Collapse".into(),
+                shortcut: "Space",
+                icon: "▾",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CloseTarget,
+                label: "Close tab".into(),
+                shortcut: "Ctrl+X",
+                icon: "✕",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyId,
+                label: "Copy tab ID".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Pane { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::FocusTarget,
+                label: "Focus pane / agent".into(),
+                shortcut: "Enter",
+                icon: "🎯",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateTabInDir,
+                label: "New tab in pane directory".into(),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CloseTarget,
+                label: "Close pane".into(),
+                shortcut: "Ctrl+X",
+                icon: "✕",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCwd,
+                label: "Copy pane directory".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyId,
+                label: "Copy pane ID".into(),
+                shortcut: "",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::Command { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::RunCommand,
+                label: "Run command".into(),
+                shortcut: "Enter",
+                icon: "▶",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::RunCommandInNewPane,
+                label: "Run in new pane".into(),
+                shortcut: "Ctrl+E",
+                icon: "◫",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCommand,
+                label: "Copy command".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::GitFile { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenFreshNewPaneRight,
+                label: "Open in fresh (new pane)".into(),
+                shortcut: "Enter",
+                icon: "📝",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteToPane,
+                label: "Paste path into pane".into(),
+                shortcut: "Ctrl+P",
+                icon: "📋",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenHunkDiff,
+                label: "Open hunk diff".into(),
+                shortcut: "Ctrl+E",
+                icon: "±",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygit,
+                label: "Open lazygit".into(),
+                shortcut: "Ctrl+G",
+                icon: "🌿",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: "Copy full path".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+        ItemPayload::GitBranch { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::CheckoutBranch,
+                label: "Checkout branch".into(),
+                shortcut: "Enter",
+                icon: "🌿",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteGitValue,
+                label: "Paste branch name into pane".into(),
+                shortcut: "",
+                icon: "📋",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygit,
+                label: "Open lazygit".into(),
+                shortcut: "Ctrl+G",
+                icon: "🌿",
+                is_default: false,
+            },
+        ],
+        ItemPayload::GitCommit { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::PasteGitValue,
+                label: "Paste commit hash into pane".into(),
+                shortcut: "Enter",
+                icon: "📋",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::OpenLazygit,
+                label: "Open lazygit".into(),
+                shortcut: "Ctrl+G",
+                icon: "🌿",
+                is_default: false,
+            },
+        ],
+        ItemPayload::GitWorktree { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::CreateTabInDir,
+                label: "Open worktree in new tab".into(),
+                shortcut: "Enter",
+                icon: "🗂",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateWorkspaceInDir,
+                label: "Open worktree in new workspace".into(),
+                shortcut: "Ctrl+W",
+                icon: "▣",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteToPane,
+                label: "Paste worktree path into pane".into(),
+                shortcut: "",
+                icon: "📋",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: "Copy worktree path".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
+    }
+}
+
+/// Outcome of executing an action: whether the launcher should exit or stay open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecOutcome {
+    CloseLauncher,
+    StayOpen,
+}
+
+/// Execute `action` on `item`.
+pub fn execute_action(
+    ctx: &AppContext,
+    item: &LauncherItem,
+    action: ActionKind,
+) -> Result<ExecOutcome> {
+    match action {
+        ActionKind::PasteToPane => {
+            if let Some(pane_id) = &ctx.caller_pane_id
+                && let Some(raw) = paste_string_for_item(ctx, item)
+            {
+                ctx.client.pane_send_text(pane_id, &raw)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenFreshNewPaneRight => {
+            if let Some(path) = file_or_dir_path(item) {
+                let dir = path.parent().unwrap_or(&ctx.cwd);
+                let new_pane =
+                    ctx.client
+                        .pane_split(ctx.caller_pane_id.as_deref(), "right", dir)?;
+                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
+                ctx.client.pane_run(&new_pane, &cmd)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenFreshNewPaneDown => {
+            if let Some(path) = file_or_dir_path(item) {
+                let dir = path.parent().unwrap_or(&ctx.cwd);
+                let new_pane =
+                    ctx.client
+                        .pane_split(ctx.caller_pane_id.as_deref(), "down", dir)?;
+                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
+                ctx.client.pane_run(&new_pane, &cmd)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenFreshNewTab => {
+            if let Some(path) = file_or_dir_path(item) {
+                let dir = path.parent().unwrap_or(&ctx.cwd);
+                let new_pane = ctx
+                    .client
+                    .tab_create(ctx.caller_workspace_id.as_deref(), dir)?;
+                let cmd = format!("fresh {}", shell_escape(&path.to_string_lossy()));
+                ctx.client.pane_run(&new_pane, &cmd)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenYaziNewPane => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                let new_pane =
+                    ctx.client
+                        .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
+                ctx.client.pane_run(&new_pane, "yazi")?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CreateTabInDir => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                let ws_id = match &item.payload {
+                    ItemPayload::Workspace { workspace_id, .. }
+                    | ItemPayload::Pane { workspace_id, .. }
+                    | ItemPayload::Tab { workspace_id, .. } => Some(workspace_id.as_str()),
+                    _ => ctx.caller_workspace_id.as_deref(),
+                };
+                ctx.client.tab_create(ws_id, &dir)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CreateWorkspaceInDir => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                ctx.client.workspace_create(&dir)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::SplitPaneRightInDir => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                ctx.client
+                    .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::SplitPaneDownInDir => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                ctx.client
+                    .pane_split(ctx.caller_pane_id.as_deref(), "down", &dir)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CopyPath => {
+            if let Some(p) = file_or_dir_path(item) {
+                copy_to_clipboard(&p.to_string_lossy());
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::FocusTarget => {
+            match &item.payload {
+                ItemPayload::Workspace { workspace_id, .. } => {
+                    ctx.client.workspace_focus(workspace_id)?;
+                }
+                ItemPayload::Tab { tab_id, .. } => {
+                    ctx.client.tab_focus(tab_id)?;
+                }
+                ItemPayload::Pane { pane_id, .. } => {
+                    ctx.client.pane_focus(pane_id)?;
+                }
+                _ => {}
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::ToggleCollapse => Ok(ExecOutcome::StayOpen),
+        ActionKind::CloseTarget => {
+            match &item.payload {
+                ItemPayload::Tab { tab_id, .. } => ctx.client.tab_close(tab_id)?,
+                ItemPayload::Pane { pane_id, .. } => ctx.client.pane_close(pane_id)?,
+                _ => {}
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::CopyId => {
+            let id = match &item.payload {
+                ItemPayload::Workspace { workspace_id, .. } => workspace_id.as_str(),
+                ItemPayload::Tab { tab_id, .. } => tab_id.as_str(),
+                ItemPayload::Pane { pane_id, .. } => pane_id.as_str(),
+                _ => item.id.as_str(),
+            };
+            copy_to_clipboard(id);
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CopyCwd => {
+            if let Some(dir) = dir_path(item, &ctx.cwd) {
+                copy_to_clipboard(&dir.to_string_lossy());
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::RunCommand => {
+            if let ItemPayload::Command {
+                shell_command,
+                plugin_action,
+                herdr_subcommand,
+                ..
+            } = &item.payload
+            {
+                if let Some((plugin_id, action_id)) = plugin_action {
+                    ctx.client.plugin_action_invoke(plugin_id, action_id)?;
+                } else if let Some(args) = herdr_subcommand {
+                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                    ctx.client.cli_run(&refs)?;
+                } else if let Some(cmd) = shell_command {
+                    let expanded = expand_env_vars(cmd);
+                    let _ = Command::new("sh")
+                        .args(["-c", &expanded])
+                        .current_dir(&ctx.cwd)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::RunCommandInNewPane => {
+            if let ItemPayload::Command {
+                shell_command,
+                herdr_subcommand,
+                ..
+            } = &item.payload
+            {
+                let cmd_text = if let Some(cmd) = shell_command {
+                    expand_env_vars(cmd)
+                } else if let Some(args) = herdr_subcommand {
+                    format!("herdr {}", args.join(" "))
+                } else {
+                    return Ok(ExecOutcome::CloseLauncher);
+                };
+                let new_pane =
+                    ctx.client
+                        .pane_split(ctx.caller_pane_id.as_deref(), "right", &ctx.cwd)?;
+                ctx.client.pane_run(&new_pane, &cmd_text)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CopyCommand => {
+            if let ItemPayload::Command {
+                shell_command,
+                plugin_action,
+                herdr_subcommand,
+                ..
+            } = &item.payload
+            {
+                let text = if let Some(c) = shell_command {
+                    c.clone()
+                } else if let Some((p, a)) = plugin_action {
+                    format!("herdr plugin action invoke {p}.{a}")
+                } else if let Some(args) = herdr_subcommand {
+                    format!("herdr {}", args.join(" "))
+                } else {
+                    item.title.clone()
+                };
+                copy_to_clipboard(&text);
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CheckoutBranch => {
+            if let ItemPayload::GitBranch { name, git_root, .. } = &item.payload {
+                let _ = Command::new("git")
+                    .args(["checkout", name])
+                    .current_dir(git_root)
+                    .output();
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenLazygit => {
+            let dir = git_root_of(item, &ctx.cwd);
+            let new_pane = ctx
+                .client
+                .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
+            ctx.client.pane_run(&new_pane, "lazygit")?;
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::OpenHunkDiff => {
+            let dir = git_root_of(item, &ctx.cwd);
+            let new_pane = ctx
+                .client
+                .pane_split(ctx.caller_pane_id.as_deref(), "right", &dir)?;
+            ctx.client.pane_run(&new_pane, "hunk diff")?;
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::PasteGitValue => {
+            if let Some(pane_id) = &ctx.caller_pane_id {
+                let val = match &item.payload {
+                    ItemPayload::GitBranch { name, .. } => format!("{name} "),
+                    ItemPayload::GitCommit { hash, .. } => format!("{hash} "),
+                    _ => String::new(),
+                };
+                if !val.is_empty() {
+                    ctx.client.pane_send_text(pane_id, &val)?;
+                }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+    }
+}
+
+fn paste_string_for_item(ctx: &AppContext, item: &LauncherItem) -> Option<String> {
+    let raw = match &item.payload {
+        ItemPayload::File {
+            path, display_path, ..
+        }
+        | ItemPayload::Dir {
+            path, display_path, ..
+        } => {
+            if display_path.starts_with("~/") || display_path.starts_with('/') {
+                path.to_string_lossy().to_string()
+            } else {
+                display_path.clone()
+            }
+        }
+        ItemPayload::GitFile { rel_path, .. } => rel_path.clone(),
+        ItemPayload::GitWorktree { path, .. } => path.to_string_lossy().to_string(),
+        _ => return None,
+    };
+
+    if ctx.is_agent_pane {
+        Some(format!("@{raw} "))
+    } else {
+        Some(format!("{} ", shell_escape(&raw)))
+    }
+}
+
+fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf> {
+    match &item.payload {
+        ItemPayload::File { path, .. }
+        | ItemPayload::Dir { path, .. }
+        | ItemPayload::GitFile { path, .. }
+        | ItemPayload::GitWorktree { path, .. } => Some(path.clone()),
+        _ => None,
+    }
+}
+
+fn dir_path(item: &LauncherItem, fallback: &Path) -> Option<std::path::PathBuf> {
+    match &item.payload {
+        ItemPayload::Dir { path, .. }
+        | ItemPayload::Workspace { cwd: path, .. }
+        | ItemPayload::Pane { cwd: path, .. }
+        | ItemPayload::GitWorktree { path, .. } => Some(path.clone()),
+        ItemPayload::Tab { cwd, .. } => Some(cwd.clone().unwrap_or_else(|| fallback.to_path_buf())),
+        ItemPayload::File { path, .. } | ItemPayload::GitFile { path, .. } => {
+            Some(path.parent().unwrap_or(fallback).to_path_buf())
+        }
+        _ => None,
+    }
+}
+
+fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::PathBuf {
+    match &item.payload {
+        ItemPayload::GitFile { git_root, .. }
+        | ItemPayload::GitBranch { git_root, .. }
+        | ItemPayload::GitCommit { git_root, .. } => git_root.clone(),
+        ItemPayload::GitWorktree { path, .. } => path.clone(),
+        _ => fallback.to_path_buf(),
+    }
+}
+
+fn shell_escape(s: &str) -> String {
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~' | ':'))
+    {
+        return s.to_string();
+    }
+    let escaped = s.replace('\'', "'\\''");
+    format!("'{escaped}'")
+}
+
+fn expand_env_vars(s: &str) -> String {
+    if let Some(home) = std::env::var_os("HOME") {
+        s.replace("$HOME", &home.to_string_lossy())
+    } else {
+        s.to_string()
+    }
+}
+
+fn copy_to_clipboard(text: &str) {
+    let cmds: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[])]
+    } else {
+        &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ]
+    };
+    for (bin, args) in cmds {
+        if let Ok(mut child) = Command::new(bin)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+            return;
+        }
+    }
+}

@@ -1,0 +1,258 @@
+//! Git provider: status files, branches, recent commits, and worktrees.
+
+use crate::model::{AppContext, GitSubMode, ItemKind, ItemPayload, LauncherItem, StatusTone};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Load git items for the requested [`GitSubMode`].
+#[must_use]
+pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
+    let Some(root) = &ctx.git_root else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+
+    if matches!(mode, GitSubMode::All | GitSubMode::Status) {
+        load_status(root, &mut items);
+    }
+    if matches!(mode, GitSubMode::All | GitSubMode::Branches) {
+        load_branches(root, &mut items);
+    }
+    if matches!(mode, GitSubMode::All | GitSubMode::Worktrees) {
+        load_worktrees(root, &mut items);
+    }
+    if matches!(mode, GitSubMode::All | GitSubMode::Commits) {
+        load_commits(root, &mut items);
+    }
+
+    items
+}
+
+fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("git")
+        .args(["status", "--porcelain=v1", "-uall"])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let code = line[..2].trim().to_string();
+        let rel = line[3..].trim().trim_matches('"').to_string();
+        let full = root.join(&rel);
+        let tone = match code.as_str() {
+            "??" | "A" => StatusTone::Done,
+            "D" => StatusTone::Blocked,
+            _ => StatusTone::Working,
+        };
+
+        items.push(LauncherItem {
+            id: format!("git_status:{rel}"),
+            kind: ItemKind::GitFile,
+            title: rel.clone(),
+            subtitle: format!("status: {code}"),
+            meta: code.clone(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("●"),
+            status_tone: tone,
+            icon: "📝".to_string(),
+            search_extra: format!("modified status {code} {rel}"),
+            score_boost: 30,
+            payload: ItemPayload::GitFile {
+                path: full,
+                rel_path: rel,
+                status_code: code,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
+fn load_branches(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("git")
+        .args([
+            "branch",
+            "--format=%(HEAD)|%(refname:short)|%(upstream:short)|%(subject)",
+        ])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.splitn(4, '|');
+        let head = parts.next().unwrap_or("").trim();
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let upstream = parts.next().unwrap_or("").trim();
+        let subject = parts.next().unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let is_current = head == "*";
+
+        items.push(LauncherItem {
+            id: format!("git_branch:{name}"),
+            kind: ItemKind::GitBranch,
+            title: name.clone(),
+            subtitle: if upstream.is_empty() {
+                subject.to_string()
+            } else {
+                format!("→ {upstream}  {subject}")
+            },
+            meta: if is_current {
+                "current".into()
+            } else {
+                "branch".into()
+            },
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: is_current,
+            status_glyph: if is_current { Some("★") } else { None },
+            status_tone: if is_current {
+                StatusTone::Accent
+            } else {
+                StatusTone::Normal
+            },
+            icon: "🌿".to_string(),
+            search_extra: format!("branch {name} {upstream} {subject}"),
+            score_boost: if is_current { 25 } else { 10 },
+            payload: ItemPayload::GitBranch {
+                name,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
+fn load_commits(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("git")
+        .args(["log", "-n", "40", "--format=%h|%s|%an|%ar"])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.splitn(4, '|');
+        let hash = parts.next().unwrap_or("").trim().to_string();
+        let summary = parts.next().unwrap_or("").trim().to_string();
+        let author = parts.next().unwrap_or("").trim();
+        let rel_time = parts.next().unwrap_or("").trim();
+        if hash.is_empty() {
+            continue;
+        }
+
+        items.push(LauncherItem {
+            id: format!("git_commit:{hash}"),
+            kind: ItemKind::GitCommit,
+            title: summary.clone(),
+            subtitle: format!("{hash} · {author}"),
+            meta: rel_time.to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Muted,
+            icon: "◉".to_string(),
+            search_extra: format!("commit {hash} {author} {summary}"),
+            score_boost: 0,
+            payload: ItemPayload::GitCommit {
+                hash,
+                summary,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
+fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+
+    let mut cur_path: Option<PathBuf> = None;
+    let mut cur_branch = String::new();
+
+    let flush = |path: Option<PathBuf>, branch: String, items: &mut Vec<LauncherItem>| {
+        let Some(p) = path else {
+            return;
+        };
+        let label = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("worktree")
+            .to_string();
+        let b = if branch.is_empty() {
+            "detached".to_string()
+        } else {
+            branch
+        };
+        items.push(LauncherItem {
+            id: format!("git_wt:{}", p.display()),
+            kind: ItemKind::GitWorktree,
+            title: label,
+            subtitle: p.to_string_lossy().to_string(),
+            meta: b.clone(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Accent,
+            icon: "🌲".to_string(),
+            search_extra: format!("worktree {b} {}", p.display()),
+            score_boost: 15,
+            payload: ItemPayload::GitWorktree { path: p, branch: b },
+        });
+    };
+
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.is_empty() {
+            flush(cur_path.take(), std::mem::take(&mut cur_branch), items);
+        } else if let Some(rest) = line.strip_prefix("worktree ") {
+            cur_path = Some(PathBuf::from(rest.trim()));
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            cur_branch = rest
+                .trim()
+                .strip_prefix("refs/heads/")
+                .unwrap_or(rest.trim())
+                .to_string();
+        }
+    }
+    flush(cur_path.take(), cur_branch, items);
+}

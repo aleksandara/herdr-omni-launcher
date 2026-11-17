@@ -1,0 +1,477 @@
+//! Herdr socket and CLI client.
+//!
+//! Uses `HERDR_SOCKET_PATH` (newline-delimited JSON) for low-latency hot paths
+//! (`session.snapshot`, `pane.read`, focus/split/create), falling back to the
+//! `herdr` CLI binary (`HERDR_BIN_PATH` or `herdr`) when needed.
+
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const SOCKET_TIMEOUT: Duration = Duration::from_millis(1200);
+
+/// Live Herdr session snapshot (`session.snapshot`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Snapshot {
+    pub workspaces: Vec<WorkspaceInfo>,
+    pub focused_workspace_id: Option<String>,
+    pub focused_tab_id: Option<String>,
+    pub focused_pane_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceInfo {
+    pub workspace_id: String,
+    pub label: String,
+    pub name: String,
+    pub cwd: String,
+    pub focused: bool,
+    pub active: bool,
+    pub tabs: Vec<TabInfo>,
+    pub git_branch: Option<String>,
+    pub branch: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TabInfo {
+    pub tab_id: String,
+    pub workspace_id: String,
+    pub label: String,
+    pub title: String,
+    pub number: Option<u64>,
+    pub tab_number: Option<u64>,
+    pub focused: bool,
+    pub active: bool,
+    pub panes: Vec<PaneInfo>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PaneInfo {
+    pub pane_id: String,
+    pub tab_id: String,
+    pub workspace_id: String,
+    pub title: String,
+    pub name: String,
+    pub label: String,
+    pub cwd: String,
+    pub focused: bool,
+    pub active: bool,
+    pub agent: Option<String>,
+    pub agent_kind: Option<String>,
+    pub agent_name: Option<String>,
+    pub agent_status: Option<String>,
+    pub process_name: Option<String>,
+    pub command: Option<String>,
+    pub git_branch: Option<String>,
+    pub branch: Option<String>,
+    pub elapsed_secs: Option<u64>,
+    pub started_at_unix_ms: Option<u64>,
+}
+
+impl WorkspaceInfo {
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        if !self.label.is_empty() {
+            &self.label
+        } else if !self.name.is_empty() {
+            &self.name
+        } else if !self.cwd.is_empty() {
+            Path::new(&self.cwd)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&self.workspace_id)
+        } else {
+            &self.workspace_id
+        }
+    }
+
+    #[must_use]
+    pub fn branch_name(&self) -> Option<&str> {
+        self.git_branch
+            .as_deref()
+            .or(self.branch.as_deref())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+impl TabInfo {
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        let raw = if !self.label.is_empty() {
+            &self.label
+        } else if !self.title.is_empty() {
+            &self.title
+        } else {
+            ""
+        };
+        if !raw.is_empty() {
+            return raw.to_string();
+        }
+        if let Some(n) = self.number.or(self.tab_number) {
+            return format!("Tab {n}");
+        }
+        self.tab_id.clone()
+    }
+}
+
+impl PaneInfo {
+    #[must_use]
+    pub fn agent_kind_str(&self) -> Option<&str> {
+        self.agent_kind
+            .as_deref()
+            .or(self.agent.as_deref())
+            .filter(|s| !s.is_empty() && *s != "none")
+    }
+
+    #[must_use]
+    pub fn is_agent(&self) -> bool {
+        self.agent_kind_str().is_some()
+            || self
+                .agent_status
+                .as_deref()
+                .is_some_and(|s| !s.is_empty() && s != "none")
+    }
+
+    #[must_use]
+    pub fn display_title(&self) -> String {
+        for candidate in [
+            self.agent_name.as_deref(),
+            Some(self.name.as_str()),
+            Some(self.label.as_str()),
+            Some(self.title.as_str()),
+            self.process_name.as_deref(),
+            self.command.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let trimmed = candidate.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        self.pane_id.clone()
+    }
+
+    #[must_use]
+    pub fn branch_name(&self) -> Option<&str> {
+        self.git_branch
+            .as_deref()
+            .or(self.branch.as_deref())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+/// Client for communicating with the running Herdr server.
+#[derive(Clone, Debug)]
+pub struct HerdrClient {
+    socket_path: Option<PathBuf>,
+    bin_path: String,
+    pub caller_pane_id: Option<String>,
+    pub caller_workspace_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SocketRequest<'a> {
+    method: &'a str,
+    params: Value,
+}
+
+impl Default for HerdrClient {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl HerdrClient {
+    #[must_use]
+    pub fn from_env() -> Self {
+        let socket_path = std::env::var_os("HERDR_SOCKET_PATH")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|h| PathBuf::from(h).join(".config/herdr/herdr.sock"))
+                    .filter(|p| p.exists())
+            });
+        let bin_path = std::env::var("HERDR_BIN_PATH")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "herdr".to_string());
+
+        Self {
+            socket_path,
+            bin_path,
+            caller_pane_id: std::env::var("HERDR_PANE_ID").ok().filter(|s| !s.is_empty()),
+            caller_workspace_id: std::env::var("HERDR_WORKSPACE_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
+        }
+    }
+
+    fn socket_call(&self, method: &str, params: Value) -> Result<Value> {
+        let sock = self
+            .socket_path
+            .as_ref()
+            .ok_or_else(|| anyhow!("HERDR_SOCKET_PATH not available"))?;
+
+        let mut stream = UnixStream::connect(sock)
+            .with_context(|| format!("connect herdr socket {}", sock.display()))?;
+        let _ = stream.set_read_timeout(Some(SOCKET_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
+
+        let req = serde_json::to_string(&SocketRequest { method, params })?;
+        stream.write_all(req.as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()?;
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        if line.trim().is_empty() {
+            return Err(anyhow!("empty response from herdr socket for {method}"));
+        }
+
+        let resp: Value = serde_json::from_str(&line)?;
+        if resp.get("ok").and_then(Value::as_bool) == Some(false) {
+            let msg = resp
+                .get("error")
+                .and_then(|e| e.get("message").or(Some(e)))
+                .and_then(Value::as_str)
+                .unwrap_or("herdr socket error");
+            return Err(anyhow!("{msg}"));
+        }
+
+        Ok(resp.get("result").cloned().unwrap_or(resp))
+    }
+
+    pub fn cli_json(&self, args: &[&str]) -> Result<Value> {
+        let output = Command::new(&self.bin_path)
+            .args(args)
+            .output()
+            .with_context(|| format!("run {} {}", self.bin_path, args.join(" ")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(anyhow!("herdr {} failed: {}", args.join(" "), stderr.trim()));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let val: Value = serde_json::from_str(stdout.trim())?;
+        Ok(val.get("result").cloned().unwrap_or(val))
+    }
+
+    pub fn cli_run(&self, args: &[&str]) -> Result<()> {
+        let output = Command::new(&self.bin_path)
+            .args(args)
+            .output()
+            .with_context(|| format!("run {} {}", self.bin_path, args.join(" ")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(anyhow!("herdr {} failed: {}", args.join(" "), stderr.trim()));
+        }
+        Ok(())
+    }
+
+    pub fn call(&self, method: &str, params: Value, cli_fallback: &[&str]) -> Result<Value> {
+        if let Ok(res) = self.socket_call(method, params) {
+            return Ok(res);
+        }
+        self.cli_json(cli_fallback)
+    }
+
+    pub fn session_snapshot(&self) -> Result<Snapshot> {
+        let val = self.call("session.snapshot", json!({}), &["api", "snapshot"])?;
+        let snap: Snapshot = serde_json::from_value(val).unwrap_or_default();
+        Ok(snap)
+    }
+
+    /// Resolve the originating pane ID and its current working directory.
+    pub fn current_pane_context(&self) -> (Option<String>, PathBuf, bool) {
+        if let Ok(val) = self.cli_json(&["pane", "current", "--current"])
+            .or_else(|_| self.cli_json(&["pane", "current"]))
+        {
+            let pane = val.get("pane").unwrap_or(&val);
+            let pane_id = pane
+                .get("pane_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| self.caller_pane_id.clone());
+            let cwd = pane
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let is_agent = pane_id
+                .as_deref()
+                .is_some_and(|id| self.is_pane_running_agent(id));
+            return (pane_id, cwd, is_agent);
+        }
+
+        let fallback_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        (self.caller_pane_id.clone(), fallback_cwd, false)
+    }
+
+    pub fn is_pane_running_agent(&self, pane_id: &str) -> bool {
+        const AGENTS: &[&str] = &[
+            "claude",
+            "codex",
+            "gemini",
+            "omp",
+            "antigravity",
+            "opencode",
+            "kilo",
+            "cursor",
+            "copilot",
+            "aider",
+        ];
+        let Ok(val) = self.call(
+            "pane.process_info",
+            json!({ "pane_id": pane_id }),
+            &["pane", "process-info", pane_id],
+        ) else {
+            return false;
+        };
+        let s = val.to_string().to_ascii_lowercase();
+        AGENTS.iter().any(|name| s.contains(name))
+    }
+
+    pub fn pane_read(&self, pane_id: &str, lines: usize) -> Result<String> {
+        let val = self.call(
+            "pane.read",
+            json!({ "pane_id": pane_id, "lines": lines }),
+            &["pane", "read", pane_id],
+        )?;
+        if let Some(text) = val.get("text").and_then(Value::as_str) {
+            return Ok(text.to_string());
+        }
+        if let Some(text) = val.get("content").and_then(Value::as_str) {
+            return Ok(text.to_string());
+        }
+        if let Some(text) = val.as_str() {
+            return Ok(text.to_string());
+        }
+        Ok(String::new())
+    }
+
+    pub fn pane_send_text(&self, pane_id: &str, text: &str) -> Result<()> {
+        if self
+            .socket_call("pane.send_text", json!({ "pane_id": pane_id, "text": text }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["pane", "send-text", pane_id, text])
+    }
+
+    pub fn pane_run(&self, pane_id: &str, command: &str) -> Result<()> {
+        self.cli_run(&["pane", "run", pane_id, command])
+    }
+
+    pub fn pane_focus(&self, pane_id: &str) -> Result<()> {
+        if self
+            .socket_call("pane.focus", json!({ "pane_id": pane_id }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["pane", "focus", pane_id])
+    }
+
+    pub fn tab_focus(&self, tab_id: &str) -> Result<()> {
+        if self
+            .socket_call("tab.focus", json!({ "tab_id": tab_id }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["tab", "focus", tab_id])
+    }
+
+    pub fn workspace_focus(&self, workspace_id: &str) -> Result<()> {
+        if self
+            .socket_call("workspace.focus", json!({ "workspace_id": workspace_id }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["workspace", "focus", workspace_id])
+    }
+
+    pub fn pane_close(&self, pane_id: &str) -> Result<()> {
+        if self
+            .socket_call("pane.close", json!({ "pane_id": pane_id }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["pane", "close", pane_id])
+    }
+
+    pub fn tab_close(&self, tab_id: &str) -> Result<()> {
+        if self
+            .socket_call("tab.close", json!({ "tab_id": tab_id }))
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["tab", "close", tab_id])
+    }
+
+    pub fn pane_split(&self, pane_id: Option<&str>, direction: &str, cwd: &Path) -> Result<String> {
+        let cwd_str = cwd.to_string_lossy();
+        let mut args = vec!["pane", "split", "--direction", direction, "--cwd", &cwd_str, "--focus"];
+        if let Some(pid) = pane_id {
+            args.push("--pane");
+            args.push(pid);
+        } else {
+            args.push("--current");
+        }
+        let val = self.cli_json(&args)?;
+        val.get("pane")
+            .and_then(|p| p.get("pane_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("missing pane_id in pane split response"))
+    }
+
+    pub fn tab_create(&self, workspace_id: Option<&str>, cwd: &Path) -> Result<String> {
+        let cwd_str = cwd.to_string_lossy();
+        let mut args = vec!["tab", "create", "--cwd", &cwd_str, "--focus"];
+        if let Some(ws) = workspace_id {
+            args.push("--workspace");
+            args.push(ws);
+        }
+        let val = self.cli_json(&args)?;
+        val.get("root_pane")
+            .and_then(|p| p.get("pane_id"))
+            .or_else(|| val.get("tab").and_then(|t| t.get("root_pane")))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("missing root_pane in tab create response"))
+    }
+
+    pub fn workspace_create(&self, cwd: &Path) -> Result<String> {
+        let cwd_str = cwd.to_string_lossy();
+        let val = self.cli_json(&["workspace", "create", "--cwd", &cwd_str, "--focus"])?;
+        val.get("root_pane")
+            .and_then(|p| p.get("pane_id"))
+            .or_else(|| val.get("tab").and_then(|t| t.get("root_pane")))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("missing root_pane in workspace create response"))
+    }
+
+    pub fn plugin_action_invoke(&self, plugin_id: &str, action_id: &str) -> Result<()> {
+        let combined = format!("{plugin_id}.{action_id}");
+        self.cli_run(&["plugin", "action", "invoke", &combined])
+    }
+}

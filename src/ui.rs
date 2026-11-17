@@ -1,0 +1,675 @@
+//! Ratatui UI renderer and hit-test regions for mouse interaction.
+
+use crate::model::{
+    ActionEntry, FileSubMode, GitSubMode, ItemKind, LauncherItem, StatusTone, TabId,
+};
+use crate::preview::PreviewContent;
+use crate::theme::Theme;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
+use std::collections::HashSet;
+
+/// A filtered/visible row referencing an index in `items`.
+#[derive(Clone, Debug)]
+pub struct VisibleRow {
+    pub item_idx: usize,
+    pub match_indices: Vec<u32>,
+}
+
+/// Interactive mouse hit-test rectangles recorded during each render pass.
+#[derive(Clone, Debug, Default)]
+pub struct UiRegions {
+    pub tabs: Vec<(Rect, TabId)>,
+    pub file_sub_tabs: Vec<(Rect, FileSubMode)>,
+    pub git_sub_tabs: Vec<(Rect, GitSubMode)>,
+    pub list_area: Rect,
+    pub list_scroll_offset: usize,
+    pub preview_toggle: Rect,
+    pub actions_button: Rect,
+    pub action_modal_area: Rect,
+    pub action_list_area: Rect,
+}
+
+/// Snapshot of UI state passed to [`draw`].
+pub struct UiState<'a> {
+    pub theme: &'a Theme,
+    pub active_tab: TabId,
+    pub file_mode: FileSubMode,
+    pub git_mode: GitSubMode,
+    pub query: &'a str,
+    pub is_loading: bool,
+    pub is_agent_pane: bool,
+    pub items: &'a [LauncherItem],
+    pub visible: &'a [VisibleRow],
+    pub selected: usize,
+    pub scroll_offset: usize,
+    pub collapsed_keys: &'a HashSet<String>,
+    pub show_preview: bool,
+    pub preview: &'a PreviewContent,
+    pub actions_open: bool,
+    pub action_query: &'a str,
+    pub actions: &'a [ActionEntry],
+    pub action_selected: usize,
+    pub status_message: Option<&'a str>,
+}
+
+pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions) {
+    *regions = UiRegions::default();
+    let area = frame.area();
+    let t = state.theme;
+
+    frame.render_widget(Block::default().style(Style::default().bg(t.panel_bg)), area);
+
+    let has_sub_bar = matches!(state.active_tab, TabId::Files | TabId::Git);
+    let constraints = if has_sub_bar {
+        vec![
+            Constraint::Length(1), // Top tab bar
+            Constraint::Length(1), // Sub-bar
+            Constraint::Length(3), // Search input
+            Constraint::Min(4),    // List + Preview
+            Constraint::Length(1), // Footer
+        ]
+    } else {
+        vec![
+            Constraint::Length(1), // Top tab bar
+            Constraint::Length(3), // Search input
+            Constraint::Min(4),    // List + Preview
+            Constraint::Length(1), // Footer
+        ]
+    };
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(area);
+
+    let (tab_area, sub_area, search_area, body_area, footer_area) = if has_sub_bar {
+        (chunks[0], Some(chunks[1]), chunks[2], chunks[3], chunks[4])
+    } else {
+        (chunks[0], None, chunks[1], chunks[2], chunks[3])
+    };
+
+    render_tab_bar(frame, tab_area, state, regions);
+    if let Some(sub) = sub_area {
+        render_sub_bar(frame, sub, state, regions);
+    }
+    render_search_box(frame, search_area, state);
+    render_body(frame, body_area, state, regions);
+    render_footer(frame, footer_area, state, regions);
+
+    if state.actions_open {
+        render_actions_modal(frame, area, state, regions);
+    }
+}
+
+fn render_tab_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let t = state.theme;
+    let mut spans = Vec::new();
+    let mut x = area.x;
+
+    for tab in TabId::ALL {
+        let active = tab == state.active_tab;
+        let text = format!(" {} {} ", tab.icon(), tab.label());
+        let width = text.chars().count() as u16;
+        let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+        regions.tabs.push((rect, tab));
+        x = x.saturating_add(width + 1);
+
+        let style = if active {
+            Style::default()
+                .bg(t.accent)
+                .fg(t.panel_bg)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().bg(t.surface_dim).fg(t.subtext0)
+        };
+        spans.push(Span::styled(text, style));
+        spans.push(Span::styled(" ", Style::default().bg(t.panel_bg)));
+    }
+
+    let preview_label = if state.show_preview {
+        " Preview:ON ^P "
+    } else {
+        " Preview:OFF ^P "
+    };
+    let count_label = format!(" {} items ", state.visible.len());
+    let right_width = (preview_label.len() + count_label.len()) as u16;
+    if area.width > x.saturating_sub(area.x) + right_width + 2 {
+        let pad = area.width - (x - area.x) - right_width;
+        spans.push(Span::styled(
+            " ".repeat(pad as usize),
+            Style::default().bg(t.panel_bg),
+        ));
+        spans.push(Span::styled(
+            count_label,
+            Style::default().bg(t.panel_bg).fg(t.overlay1),
+        ));
+        let p_rect = Rect::new(
+            area.right().saturating_sub(preview_label.len() as u16),
+            area.y,
+            preview_label.len() as u16,
+            1,
+        );
+        regions.preview_toggle = p_rect;
+        spans.push(Span::styled(
+            preview_label,
+            Style::default().bg(t.surface0).fg(t.text),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn render_sub_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let t = state.theme;
+    let mut spans = vec![Span::styled(" ", Style::default().bg(t.surface_dim))];
+    let mut x = area.x + 1;
+
+    match state.active_tab {
+        TabId::Files => {
+            for mode in FileSubMode::ALL {
+                let active = mode == state.file_mode;
+                let text = format!(" {} {} ", mode.label(), mode.shortcut_hint());
+                let width = text.chars().count() as u16;
+                let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+                regions.file_sub_tabs.push((rect, mode));
+                x = x.saturating_add(width + 1);
+
+                let style = if active {
+                    Style::default()
+                        .bg(t.surface1)
+                        .fg(t.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().bg(t.surface_dim).fg(t.overlay1)
+                };
+                spans.push(Span::styled(text, style));
+                spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
+            }
+        }
+        TabId::Git => {
+            for mode in GitSubMode::ALL {
+                let active = mode == state.git_mode;
+                let text = format!(" {} ", mode.label());
+                let width = text.chars().count() as u16;
+                let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+                regions.git_sub_tabs.push((rect, mode));
+                x = x.saturating_add(width + 1);
+
+                let style = if active {
+                    Style::default()
+                        .bg(t.surface1)
+                        .fg(t.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().bg(t.surface_dim).fg(t.overlay1)
+                };
+                spans.push(Span::styled(text, style));
+                spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
+            }
+        }
+        _ => {}
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(t.surface_dim)),
+        area,
+    );
+}
+
+fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
+    let t = state.theme;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(t.accent))
+        .style(Style::default().bg(t.panel_bg));
+
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let mut spans = vec![
+        Span::styled(
+            " ❯ ",
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(state.query, Style::default().fg(t.text)),
+        Span::styled("▏", Style::default().fg(t.accent)),
+    ];
+
+    if state.is_loading {
+        spans.push(Span::styled(
+            "  ⟳ loading…",
+            Style::default().fg(t.yellow),
+        ));
+    } else if state.query.is_empty() {
+        let hint = if state.is_agent_pane && state.active_tab == TabId::Files {
+            "  Type to search · @agent paste · ^K actions"
+        } else {
+            "  Type to search · Tab switch · ^K actions"
+        };
+        spans.push(Span::styled(hint, Style::default().fg(t.overlay0)));
+    } else if state.is_agent_pane && state.active_tab == TabId::Files {
+        spans.push(Span::styled(
+            "  [@agent paste]",
+            Style::default().fg(t.mauve),
+        ));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
+}
+
+fn render_body(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let show_split = state.show_preview && area.width >= 90;
+    let (list_area, preview_area) = if show_split {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area);
+        (cols[0], Some(cols[1]))
+    } else {
+        (area, None)
+    };
+
+    render_list(frame, list_area, state, regions);
+    if let Some(p_area) = preview_area {
+        render_preview(frame, p_area, state);
+    }
+}
+
+fn render_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let t = state.theme;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(t.border))
+        .style(Style::default().bg(t.panel_bg));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    regions.list_area = inner;
+
+    let height = inner.height as usize;
+    if height == 0 {
+        return;
+    }
+
+    let offset = compute_scroll_offset(state.selected, state.scroll_offset, height, state.visible.len());
+    regions.list_scroll_offset = offset;
+
+    if state.visible.is_empty() {
+        let msg = if state.is_loading {
+            "  Scanning…"
+        } else {
+            "  No matching items"
+        };
+        frame.render_widget(
+            Paragraph::new(msg).style(Style::default().fg(t.overlay1)),
+            inner,
+        );
+        return;
+    }
+
+    let rows: Vec<ListItem<'_>> = state
+        .visible
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(height)
+        .map(|(vis_idx, row)| {
+            let item = &state.items[row.item_idx];
+            let is_selected = vis_idx == state.selected;
+            build_list_item(item, &row.match_indices, is_selected, inner.width, state)
+        })
+        .collect();
+
+    frame.render_widget(List::new(rows), inner);
+}
+
+fn build_list_item<'a>(
+    item: &'a LauncherItem,
+    match_indices: &[u32],
+    is_selected: bool,
+    width: u16,
+    state: &UiState<'_>,
+) -> ListItem<'a> {
+    let t = state.theme;
+    let row_bg = if is_selected { t.surface0 } else { t.panel_bg };
+
+    let mut spans = Vec::new();
+    let sel_bar = if is_selected { "▌" } else { " " };
+    spans.push(Span::styled(
+        sel_bar,
+        Style::default().bg(row_bg).fg(t.accent),
+    ));
+
+    // Indentation (used by `C-b g` Agents tree)
+    if item.indent > 0 {
+        spans.push(Span::styled(
+            "  ".repeat(item.indent as usize),
+            Style::default().bg(row_bg),
+        ));
+    }
+
+    // Collapse/expand chevron for tree group nodes
+    if item.has_children {
+        let collapsed = item
+            .tree_key
+            .as_ref()
+            .is_some_and(|k| state.collapsed_keys.contains(k));
+        let chevron = if collapsed { "▸ " } else { "▾ " };
+        spans.push(Span::styled(
+            chevron,
+            Style::default().bg(row_bg).fg(t.overlay1),
+        ));
+    }
+
+    // Status glyph (Agents / Git)
+    if let Some(glyph) = item.status_glyph {
+        let color = tone_color(item.status_tone, t);
+        spans.push(Span::styled(
+            format!("{glyph} "),
+            Style::default().bg(row_bg).fg(color),
+        ));
+    }
+
+    // Item icon
+    spans.push(Span::styled(
+        format!("{} ", item.icon),
+        Style::default().bg(row_bg).fg(tone_color(item.status_tone, t)),
+    ));
+
+    // Title with fuzzy-match character highlights
+    let title_style = if is_selected || item.is_focused {
+        Style::default()
+            .bg(row_bg)
+            .fg(t.text)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().bg(row_bg).fg(t.text)
+    };
+    let hl_style = Style::default()
+        .bg(row_bg)
+        .fg(t.accent)
+        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+
+    append_highlighted_spans(&mut spans, &item.title, match_indices, title_style, hl_style);
+
+    // Subtitle / meta
+    if !item.subtitle.is_empty() && item.kind != ItemKind::Workspace {
+        spans.push(Span::styled(
+            format!("  {}", item.subtitle),
+            Style::default().bg(row_bg).fg(t.overlay1),
+        ));
+    }
+
+    // Right-hand metadata (shortcut or meta)
+    let right_text = item
+        .shortcut
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!item.meta.is_empty()).then_some(item.meta.as_str()));
+
+    if let Some(rt) = right_text {
+        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+        let rt_len = rt.chars().count() + 2;
+        if (width as usize) > used + rt_len + 2 {
+            let pad = (width as usize) - used - rt_len;
+            spans.push(Span::styled(
+                " ".repeat(pad),
+                Style::default().bg(row_bg),
+            ));
+            spans.push(Span::styled(
+                format!(" {rt} "),
+                Style::default().bg(row_bg).fg(t.mauve),
+            ));
+        }
+    }
+
+    ListItem::new(Line::from(spans)).style(Style::default().bg(row_bg))
+}
+
+fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
+    let t = state.theme;
+    let title = if state.preview.title.is_empty() {
+        " Preview ".to_string()
+    } else {
+        format!(" {} ", state.preview.title)
+    };
+
+    let block = Block::default()
+        .title(Span::styled(title, Style::default().fg(t.accent)))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(t.border))
+        .style(Style::default().bg(t.surface_dim));
+
+    let text = state.preview.lines.join("\n");
+    let para = Paragraph::new(text)
+        .block(block)
+        .style(Style::default().fg(t.subtext0).bg(t.surface_dim))
+        .wrap(Wrap { trim: false });
+
+    frame.render_widget(para, area);
+}
+
+fn render_footer(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let t = state.theme;
+    let hints = if let Some(msg) = state.status_message {
+        format!(" {msg}")
+    } else if let Some(row) = state.visible.get(state.selected)
+        && let Some(item) = state.items.get(row.item_idx)
+        && !item.subtitle.is_empty()
+    {
+        format!(" {}  ·  Tab: switch · Enter: run · ^P: preview", item.subtitle)
+    } else {
+        " Tab: switch · ↑↓: nav · Enter: run · ^K: actions · ^P: preview · Esc: close".to_string()
+    };
+
+    let action_btn = " Actions ^K ";
+    let btn_len = action_btn.len() as u16;
+    let mut spans = vec![Span::styled(hints, Style::default().fg(t.overlay1))];
+
+    if area.width > btn_len + 10 {
+        let used = spans[0].content.chars().count() as u16;
+        if area.width > used + btn_len {
+            let pad = area.width - used - btn_len;
+            spans.push(Span::styled(" ".repeat(pad as usize), Style::default()));
+        }
+        regions.actions_button = Rect::new(
+            area.right().saturating_sub(btn_len),
+            area.y,
+            btn_len,
+            1,
+        );
+        spans.push(Span::styled(
+            action_btn,
+            Style::default()
+                .bg(t.surface0)
+                .fg(t.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(t.panel_bg)),
+        area,
+    );
+}
+
+fn render_actions_modal(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
+    let t = state.theme;
+    let width = area.width.clamp(32, 54);
+    let height = (state.actions.len() as u16 + 5)
+        .min(area.height.saturating_sub(2))
+        .max(6);
+    let pos_x = area.right().saturating_sub(width + 2);
+    let pos_y = area.bottom().saturating_sub(height + 2);
+    let modal = Rect::new(pos_x, pos_y, width, height);
+    regions.action_modal_area = modal;
+
+    frame.render_widget(Clear, modal);
+
+    let block = Block::default()
+        .title(Span::styled(
+            " Actions ",
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(t.accent))
+        .style(Style::default().bg(t.surface_dim));
+
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)])
+        .split(inner);
+
+    let filter_line = Line::from(vec![
+        Span::styled(" ❯ ", Style::default().fg(t.accent)),
+        Span::styled(state.action_query, Style::default().fg(t.text)),
+        Span::styled("▏", Style::default().fg(t.accent)),
+    ]);
+    frame.render_widget(Paragraph::new(filter_line), chunks[0]);
+    frame.render_widget(
+        Paragraph::new("─".repeat(chunks[1].width as usize)).style(Style::default().fg(t.border)),
+        chunks[1],
+    );
+
+    regions.action_list_area = chunks[2];
+    let rows: Vec<ListItem<'_>> = state
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(idx, act)| {
+            let sel = idx == state.action_selected;
+            let bg = if sel { t.surface0 } else { t.surface_dim };
+            let mut spans = vec![
+                Span::styled(
+                    if sel { "▌ " } else { "  " },
+                    Style::default().bg(bg).fg(t.accent),
+                ),
+                Span::styled(format!("{} ", act.icon), Style::default().bg(bg)),
+                Span::styled(
+                    act.label.as_str(),
+                    Style::default().bg(bg).fg(t.text).add_modifier(if sel {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    }),
+                ),
+            ];
+            if !act.shortcut.is_empty() {
+                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+                let sc_len = act.shortcut.len() + 2;
+                if (chunks[2].width as usize) > used + sc_len {
+                    let pad = (chunks[2].width as usize) - used - sc_len;
+                    spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bg)));
+                    spans.push(Span::styled(
+                        format!(" {} ", act.shortcut),
+                        Style::default().bg(bg).fg(t.mauve),
+                    ));
+                }
+            }
+            ListItem::new(Line::from(spans)).style(Style::default().bg(bg))
+        })
+        .collect();
+
+    frame.render_widget(List::new(rows), chunks[2]);
+}
+
+fn append_highlighted_spans<'a>(
+    spans: &mut Vec<Span<'a>>,
+    text: &'a str,
+    indices: &[u32],
+    normal: Style,
+    highlight: Style,
+) {
+    if indices.is_empty() {
+        spans.push(Span::styled(text, normal));
+        return;
+    }
+
+    let mut idx_pos = 0;
+    let mut byte_start = 0;
+    let mut current_hl = false;
+
+    for (char_idx, (b_idx, ch)) in text.char_indices().enumerate() {
+        while idx_pos < indices.len() && (indices[idx_pos] as usize) < char_idx {
+            idx_pos += 1;
+        }
+        let is_hl = idx_pos < indices.len() && (indices[idx_pos] as usize) == char_idx;
+        if char_idx > 0 && is_hl != current_hl {
+            let slice = &text[byte_start..b_idx];
+            spans.push(Span::styled(slice, if current_hl { highlight } else { normal }));
+            byte_start = b_idx;
+        }
+        current_hl = is_hl;
+        let _ = ch;
+    }
+
+    if byte_start < text.len() {
+        spans.push(Span::styled(
+            &text[byte_start..],
+            if current_hl { highlight } else { normal },
+        ));
+    }
+}
+
+fn tone_color(tone: StatusTone, t: &Theme) -> Color {
+    match tone {
+        StatusTone::Normal => t.text,
+        StatusTone::Blocked => t.red,
+        StatusTone::Working => t.yellow,
+        StatusTone::Done => t.green,
+        StatusTone::Idle => t.teal,
+        StatusTone::Accent => t.accent,
+        StatusTone::Muted => t.overlay1,
+    }
+}
+
+#[must_use]
+pub fn compute_scroll_offset(selected: usize, current: usize, height: usize, total: usize) -> usize {
+    if total == 0 || height == 0 {
+        return 0;
+    }
+    let mut offset = current.min(total.saturating_sub(1));
+    if selected < offset {
+        offset = selected;
+    } else if selected >= offset + height {
+        offset = selected + 1 - height;
+    }
+    offset
+}
