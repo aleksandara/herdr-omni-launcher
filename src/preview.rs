@@ -16,6 +16,7 @@ const MAX_PREVIEW_BYTES: usize = 32 * 1024;
 pub struct PreviewContent {
     pub title: String,
     pub lines: Vec<Line<'static>>,
+    pub tail_to_bottom: bool,
 }
 
 /// Generate styled preview content for `item`.
@@ -25,6 +26,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         ItemPayload::File { path, display_path } => PreviewContent {
             title: display_path.clone(),
             lines: preview_file(path),
+            tail_to_bottom: false,
         },
         ItemPayload::Dir { path, display_path }
         | ItemPayload::GitWorktree {
@@ -33,10 +35,20 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         } => PreviewContent {
             title: display_path.clone(),
             lines: preview_dir(path),
+            tail_to_bottom: false,
         },
         ItemPayload::Pane { pane_id, cwd, .. } => {
-            let mut lines = match ctx.client.pane_read(pane_id, 60) {
-                Ok(text) if !text.trim().is_empty() => ansi::parse_ansi_lines(&text),
+            let mut lines = match ctx.client.pane_read(pane_id, 80) {
+                Ok(text) if !text.trim().is_empty() => {
+                    let mut parsed = ansi::parse_ansi_lines(&text);
+                    while parsed
+                        .last()
+                        .is_some_and(|l| l.to_string().trim().is_empty())
+                    {
+                        parsed.pop();
+                    }
+                    parsed
+                }
                 _ => vec![
                     Line::from(format!("Pane: {pane_id}")),
                     Line::from(format!("CWD:  {}", cwd.display())),
@@ -51,6 +63,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: format!("{} ({pane_id})", item.title),
                 lines,
+                tail_to_bottom: true,
             }
         }
         ItemPayload::Workspace { workspace_id, cwd } => {
@@ -66,6 +79,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: item.title.clone(),
                 lines,
+                tail_to_bottom: false,
             }
         }
         ItemPayload::Tab {
@@ -83,6 +97,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: item.title.clone(),
                 lines,
+                tail_to_bottom: false,
             }
         }
         ItemPayload::Command {
@@ -115,6 +130,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             PreviewContent {
                 title: action_name.clone(),
                 lines,
+                tail_to_bottom: false,
             }
         }
         ItemPayload::GitFile {
@@ -141,6 +157,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 } else {
                     lines
                 },
+                tail_to_bottom: false,
             }
         }
         ItemPayload::GitBranch { name, git_root } => PreviewContent {
@@ -149,6 +166,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 git_root,
                 &["log", "-n", "20", "--oneline", "--color=always", name],
             ),
+            tail_to_bottom: false,
         },
         ItemPayload::GitCommit {
             hash,
@@ -157,6 +175,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         } => PreviewContent {
             title: format!("{hash} · {summary}"),
             lines: run_git_preview(git_root, &["show", "--stat", "--color=always", hash]),
+            tail_to_bottom: false,
         },
     }
 }

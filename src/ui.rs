@@ -465,9 +465,31 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
         .border_style(Style::default().fg(t.border))
         .style(Style::default().bg(t.panel_bg));
 
+    let inner_width = area.width.saturating_sub(2).max(1) as usize;
+    let inner_height = area.height.saturating_sub(2) as usize;
+    let scroll_y = if state.preview.tail_to_bottom && inner_height > 0 {
+        let visual_rows: usize = state
+            .preview
+            .lines
+            .iter()
+            .map(|l| {
+                let w = l.width();
+                if w == 0 {
+                    1
+                } else {
+                    w.div_ceil(inner_width)
+                }
+            })
+            .sum();
+        visual_rows.saturating_sub(inner_height) as u16
+    } else {
+        0
+    };
+
     let para = Paragraph::new(state.preview.lines.clone())
         .block(block)
         .style(Style::default().fg(t.text).bg(t.panel_bg))
+        .scroll((scroll_y, 0))
         .wrap(Wrap { trim: false });
 
     frame.render_widget(para, area);
