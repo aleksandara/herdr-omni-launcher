@@ -308,7 +308,7 @@ fn agent_icon(pane: &PaneInfo, has_font: bool) -> String {
     "▸".to_string()
 }
 
-/// Vendor brand RGB colors matching `herdr-bar`.
+/// Vendor brand RGB colors matching `herdr-bar` + Antigravity.
 #[must_use]
 pub fn vendor_rgb(kind: &str) -> Option<(u8, u8, u8)> {
     let lower = kind.to_ascii_lowercase();
@@ -316,14 +316,14 @@ pub fn vendor_rgb(kind: &str) -> Option<(u8, u8, u8)> {
         Some((217, 119, 87))
     } else if lower.contains("codex") || lower.contains("gpt") {
         Some((16, 163, 127))
-    } else if lower.contains("gemini") || lower.contains("agy") {
+    } else if lower.contains("agy") || lower.contains("antigravity") {
+        Some((99, 102, 241))
+    } else if lower.contains("gemini") {
         Some((66, 133, 244))
     } else if lower.contains("opencode") {
         Some((56, 189, 248))
     } else if lower.contains("cursor") {
         Some((167, 139, 250))
-    } else if lower.contains("kimi") {
-        Some((155, 138, 251))
     } else {
         None
     }
@@ -519,6 +519,8 @@ mod tests {
         );
         assert_eq!(vendor_rgb("claude"), Some((217, 119, 87)));
         assert_eq!(vendor_rgb("codex"), Some((16, 163, 127)));
+        assert_eq!(vendor_rgb("agy"), Some((99, 102, 241)));
+        assert_eq!(vendor_rgb("kimi"), None);
         assert_eq!(vendor_rgb("unknown-tool"), None);
     }
 
