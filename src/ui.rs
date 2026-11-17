@@ -695,3 +695,54 @@ pub fn compute_scroll_offset(selected: usize, current: usize, height: usize, tot
     }
     offset
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn scroll_offset_tracks_selection_bounds() {
+        assert_eq!(compute_scroll_offset(0, 0, 10, 0), 0);
+        assert_eq!(compute_scroll_offset(2, 5, 10, 20), 2);
+        assert_eq!(compute_scroll_offset(15, 0, 10, 20), 6);
+        assert_eq!(compute_scroll_offset(7, 5, 10, 20), 5);
+    }
+
+    #[test]
+    fn draw_renders_without_panicking() {
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let theme = Theme::catppuccin_latte();
+        let preview = PreviewContent::default();
+        let collapsed = HashSet::new();
+        let state = UiState {
+            theme: &theme,
+            active_tab: TabId::Files,
+            file_mode: FileSubMode::Files,
+            git_mode: GitSubMode::All,
+            query: "",
+            is_loading: false,
+            is_agent_pane: false,
+            items: &[],
+            visible: &[],
+            selected: 0,
+            scroll_offset: 0,
+            collapsed_keys: &collapsed,
+            show_preview: true,
+            preview: &preview,
+            actions_open: false,
+            action_query: "",
+            actions: &[],
+            action_selected: 0,
+            status_message: None,
+        };
+        let mut regions = UiRegions::default();
+        terminal
+            .draw(|f| draw(f, &state, &mut regions))
+            .unwrap();
+        assert_eq!(regions.tabs.len(), TabId::ALL.len());
+        assert_eq!(regions.file_sub_tabs.len(), FileSubMode::ALL.len());
+    }
+}

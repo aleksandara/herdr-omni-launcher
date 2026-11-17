@@ -797,3 +797,118 @@ fn copy_to_clipboard(text: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::herdr::HerdrClient;
+    use crate::model::{ItemKind, StatusTone};
+    use std::path::PathBuf;
+
+    fn test_ctx(is_agent_pane: bool) -> AppContext {
+        AppContext {
+            client: HerdrClient::from_env(),
+            caller_pane_id: Some("w1:p1".into()),
+            caller_workspace_id: Some("w1".into()),
+            cwd: PathBuf::from("/repo"),
+            git_root: Some(PathBuf::from("/repo")),
+            home_dir: PathBuf::from("/home/user"),
+            is_agent_pane,
+        }
+    }
+
+    fn make_item(kind: ItemKind, payload: ItemPayload) -> LauncherItem {
+        LauncherItem {
+            id: "test".into(),
+            kind,
+            title: "test".into(),
+            subtitle: String::new(),
+            meta: String::new(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Normal,
+            icon: String::new(),
+            search_extra: String::new(),
+            score_boost: 0,
+            payload,
+        }
+    }
+
+    #[test]
+    fn paste_string_prefixes_at_for_agent_panes_and_escapes_for_shells() {
+        let item = make_item(
+            ItemKind::File,
+            ItemPayload::File {
+                path: PathBuf::from("/repo/my file.rs"),
+                display_path: "my file.rs".into(),
+            },
+        );
+        assert_eq!(
+            paste_string_for_item(&test_ctx(true), &item).as_deref(),
+            Some("@my file.rs ")
+        );
+        assert_eq!(
+            paste_string_for_item(&test_ctx(false), &item).as_deref(),
+            Some("'my file.rs' ")
+        );
+    }
+
+    #[test]
+    fn popup_command_returns_run_in_current_terminal() {
+        let ctx = test_ctx(false);
+        let item = make_item(
+            ItemKind::Command,
+            ItemPayload::Command {
+                action_name: "cheatsheet".into(),
+                command_type: "popup".into(),
+                shell_command: Some("echo hi".into()),
+                plugin_action: None,
+                herdr_subcommand: None,
+                description: String::new(),
+            },
+        );
+        let outcome = execute_action(&ctx, &item, ActionKind::RunCommand).unwrap();
+        assert_eq!(
+            outcome,
+            ExecOutcome::RunInCurrentTerminal("echo hi".to_string())
+        );
+    }
+
+    #[test]
+    fn hunk_actions_build_expected_commands_for_staged_and_branch() {
+        let ctx = test_ctx(false);
+        let staged = make_item(
+            ItemKind::GitFile,
+            ItemPayload::GitFile {
+                path: PathBuf::from("/repo/src/main.rs"),
+                rel_path: "src/main.rs".into(),
+                status_code: "M".into(),
+                staged: true,
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        assert_eq!(
+            execute_action(&ctx, &staged, ActionKind::OpenHunkFileDiff).unwrap(),
+            ExecOutcome::RunInCurrentTerminal(
+                "cd /repo && hunk diff --staged -- src/main.rs".into()
+            )
+        );
+
+        let branch = make_item(
+            ItemKind::GitBranch,
+            ItemPayload::GitBranch {
+                name: "main".into(),
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        assert_eq!(
+            execute_action(&ctx, &branch, ActionKind::CompareWithHunk).unwrap(),
+            ExecOutcome::RunInCurrentTerminal("cd /repo && hunk diff main".into())
+        );
+    }
+}

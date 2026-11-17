@@ -64,7 +64,12 @@ fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {
         return;
     }
 
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_status_porcelain(root, &text, items);
+}
+
+pub fn parse_status_porcelain(root: &Path, text: &str, items: &mut Vec<LauncherItem>) {
+    for line in text.lines() {
         if line.len() < 4 {
             continue;
         }
@@ -333,4 +338,24 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
         }
     }
     flush(cur_path.take(), cur_branch, items);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_staged_unstaged_and_untracked_separately() {
+        let sample = "M  src/main.rs\n M src/ui.rs\nMM src/app.rs\n?? notes.md\n";
+        let mut items = Vec::new();
+        parse_status_porcelain(Path::new("/repo"), sample, &mut items);
+
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[0].id, "git_staged:src/main.rs");
+        assert_eq!(items[1].id, "git_unstaged:src/ui.rs");
+        assert_eq!(items[2].id, "git_staged:src/app.rs");
+        assert_eq!(items[3].id, "git_unstaged:src/app.rs");
+        assert_eq!(items[4].id, "git_unstaged:notes.md");
+        assert_eq!(items[4].meta, "untracked");
+    }
 }

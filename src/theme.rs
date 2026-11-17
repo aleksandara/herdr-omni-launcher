@@ -338,4 +338,15 @@ mod tests {
         assert_eq!(parse_color("reset"), Some(Color::Reset));
         assert_eq!(parse_color("invalid"), None);
     }
+
+    #[test]
+    fn built_in_themes_and_overrides_work() {
+        let mut theme = Theme::from_name("tokyo-night");
+        let mut overrides = HashMap::new();
+        overrides.insert("panel_bg".to_string(), "#ffffff".to_string());
+        overrides.insert("text".to_string(), "#1f2328".to_string());
+        theme.apply_overrides(&overrides);
+        assert_eq!(theme.panel_bg, Color::Rgb(255, 255, 255));
+        assert_eq!(theme.text, Color::Rgb(31, 35, 40));
+    }
 }

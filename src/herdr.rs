@@ -522,3 +522,37 @@ impl HerdrClient {
         self.cli_run(&["plugin", "action", "invoke", &combined])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_herdr_snapshot_envelope() {
+        let raw = json!({
+            "snapshot": {
+                "focused_workspace_id": "w1",
+                "focused_tab_id": "w1:t1",
+                "focused_pane_id": "w1:p1",
+                "workspaces": [{ "workspace_id": "w1", "label": "app", "focused": true }],
+                "tabs": [{ "tab_id": "w1:t1", "workspace_id": "w1", "label": "1 · main", "number": 1 }],
+                "agents": [{
+                    "pane_id": "w1:p1",
+                    "tab_id": "w1:t1",
+                    "workspace_id": "w1",
+                    "agent": "claude",
+                    "agent_status": "working",
+                    "terminal_title_stripped": "Fixing bug",
+                    "cwd": "/repo"
+                }]
+            }
+        });
+        let inner = raw.get("snapshot").cloned().unwrap();
+        let snap: Snapshot = serde_json::from_value(inner).unwrap();
+        assert_eq!(snap.workspaces.len(), 1);
+        assert_eq!(snap.tabs.len(), 1);
+        assert_eq!(snap.agents.len(), 1);
+        assert_eq!(snap.agents[0].display_title(), "Fixing bug");
+        assert!(snap.agents[0].is_agent());
+    }
+}
