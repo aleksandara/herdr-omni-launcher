@@ -67,7 +67,6 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
     let constraints = if has_sub_bar {
         vec![
             Constraint::Length(1), // Top tab bar
-            Constraint::Length(1), // Spacer between top-bar and sub-bar
             Constraint::Length(1), // Sub-bar
             Constraint::Length(3), // Search input
             Constraint::Min(4),    // List + Preview
@@ -88,7 +87,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
         .split(area);
 
     let (tab_area, sub_area, search_area, body_area, footer_area) = if has_sub_bar {
-        (chunks[0], Some(chunks[2]), chunks[3], chunks[4], chunks[5])
+        (chunks[0], Some(chunks[1]), chunks[2], chunks[3], chunks[4])
     } else {
         (chunks[0], None, chunks[1], chunks[2], chunks[3])
     };
