@@ -410,6 +410,7 @@ pub fn execute_action(
                     command.clone()
                 }
                 ItemPayload::Snippet { body, .. } => body.clone(),
+                ItemPayload::CustomSourceItem { raw_line, .. } => raw_line.clone(),
                 _ => item.title.clone(),
             };
             copy_to_clipboard(&text);
@@ -768,6 +769,31 @@ pub fn execute_action(
                 if !val.is_empty() {
                     ctx.client.pane_send_text(pane_id, &val)?;
                 }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::RunCustomSourceAction(target) => {
+            if let ItemPayload::CustomSourceItem {
+                source_idx,
+                raw_line,
+                fields,
+            } = &item.payload
+                && let Some(src) = ctx.config.custom_sources.get(*source_idx)
+            {
+                if src.action_command.trim().is_empty() {
+                    if let Some(pane_id) = &ctx.caller_pane_id {
+                        ctx.client.pane_send_text(pane_id, raw_line)?;
+                    } else {
+                        copy_to_clipboard(raw_line);
+                    }
+                    return Ok(ExecOutcome::CloseLauncher);
+                }
+                let cmd = crate::providers::sources::expand_source_template(
+                    &src.action_command,
+                    raw_line,
+                    fields,
+                );
+                return launch_command_at(ctx, target, &ctx.cwd, &cmd);
             }
             Ok(ExecOutcome::CloseLauncher)
         }

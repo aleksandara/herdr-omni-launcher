@@ -41,6 +41,7 @@ enum CacheKey {
     Files(FileSubMode),
     Git(GitSubMode),
     Processes(ProcessSubMode),
+    Sources(usize),
 }
 
 struct LoadResult {
@@ -67,6 +68,7 @@ pub struct App {
     file_mode: FileSubMode,
     git_mode: GitSubMode,
     process_mode: ProcessSubMode,
+    source_idx: usize,
     scope_filter: ScopeFilter,
 
     query: String,
@@ -145,6 +147,7 @@ impl App {
             file_mode,
             git_mode: GitSubMode::All,
             process_mode: ProcessSubMode::All,
+            source_idx: 0,
             scope_filter: ScopeFilter::None,
             query: String::new(),
             items: Arc::new(Vec::new()),
@@ -232,6 +235,13 @@ impl App {
                 let status_ref = dynamic_status.as_deref().or(self.status_message.as_deref());
                 let enabled_tabs = TabId::enabled_tabs(&self.ctx.config);
                 let enabled_file_modes = FileSubMode::enabled_modes(&self.ctx.config);
+                let custom_source_names: Vec<String> = self
+                    .ctx
+                    .config
+                    .custom_sources
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect();
                 let state = UiState {
                     theme: &self.theme,
                     active_tab: self.active_tab,
@@ -240,6 +250,8 @@ impl App {
                     enabled_file_modes: &enabled_file_modes,
                     git_mode: self.git_mode,
                     process_mode: self.process_mode,
+                    source_idx: self.source_idx,
+                    custom_source_names: &custom_source_names,
                     scope_filter: self.scope_filter,
                     query: &self.query,
                     is_loading: self.loading_key == Some(self.current_cache_key()),
@@ -348,6 +360,7 @@ impl App {
             TabId::Files => CacheKey::Files(self.file_mode),
             TabId::Git => CacheKey::Git(self.git_mode),
             TabId::Processes => CacheKey::Processes(self.process_mode),
+            TabId::Sources => CacheKey::Sources(self.source_idx),
         }
     }
 
@@ -377,6 +390,7 @@ impl App {
         let file_mode = self.file_mode;
         let git_mode = self.git_mode;
         let process_mode = self.process_mode;
+        let source_idx = self.source_idx;
         let query = self.query.clone();
         let tx = self.load_tx.clone();
 
@@ -387,6 +401,7 @@ impl App {
                 file_mode,
                 git_mode,
                 process_mode,
+                source_idx,
                 &query,
             ));
             let _ = tx.send(LoadResult {
@@ -416,6 +431,7 @@ impl App {
         let file_mode = self.file_mode;
         let git_mode = self.git_mode;
         let process_mode = self.process_mode;
+        let source_idx = self.source_idx;
         let query = self.query.clone();
         let tx = self.load_tx.clone();
         std::thread::spawn(move || {
@@ -425,6 +441,7 @@ impl App {
                 file_mode,
                 git_mode,
                 process_mode,
+                source_idx,
                 &query,
             ));
             let _ = tx.send(LoadResult {
@@ -473,6 +490,7 @@ impl App {
                 FileSubMode::Files,
                 GitSubMode::All,
                 ProcessSubMode::All,
+                0,
                 &query,
             ));
             let _ = tx.send(LoadResult {

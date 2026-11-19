@@ -1013,6 +1013,42 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::CustomSourceItem { source_idx, .. } => {
+            let target = cfg
+                .custom_sources
+                .get(*source_idx)
+                .map_or(LaunchTarget::Popup, |s| s.target);
+            vec![
+                ActionEntry {
+                    kind: ActionKind::RunCustomSourceAction(target),
+                    label: format!("Run source action ({})", target_label(target)),
+                    shortcut: "Enter",
+                    icon: "⚡",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::RunCustomSourceAction(LaunchTarget::Pane),
+                    label: "Run source action (new pane)".into(),
+                    shortcut: "Ctrl+E",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::RunCustomSourceAction(LaunchTarget::Tab),
+                    label: "Run source action (new tab)".into(),
+                    shortcut: "Ctrl+T",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CopyCommand,
+                    label: "Copy raw line".into(),
+                    shortcut: "Ctrl+Y",
+                    icon: "",
+                    is_default: false,
+                },
+            ]
+        }
     };
 
     let ctx_tag = item_context_tag(item);
@@ -1068,7 +1104,8 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         | ItemPayload::Host { .. }
         | ItemPayload::Port { .. }
         | ItemPayload::Process { .. }
-        | ItemPayload::Container { .. } => "command",
+        | ItemPayload::Container { .. }
+        | ItemPayload::CustomSourceItem { .. } => "command",
     }
 }
 

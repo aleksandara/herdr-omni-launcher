@@ -22,10 +22,11 @@ pub enum TabId {
     Git,
     Hosts,
     Processes,
+    Sources,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 9] = [
+    pub const ALL: [TabId; 10] = [
         TabId::All,
         TabId::Commands,
         TabId::Agents,
@@ -35,6 +36,7 @@ impl TabId {
         TabId::Git,
         TabId::Hosts,
         TabId::Processes,
+        TabId::Sources,
     ];
 
     #[must_use]
@@ -49,6 +51,7 @@ impl TabId {
             TabId::Git => "Git",
             TabId::Hosts => "Hosts",
             TabId::Processes => "Processes",
+            TabId::Sources => "Sources",
         }
     }
 
@@ -64,6 +67,7 @@ impl TabId {
             TabId::Git => "🌿",
             TabId::Hosts => "🌐",
             TabId::Processes => "⚙",
+            TabId::Sources => "⚡",
         }
     }
 
@@ -78,14 +82,15 @@ impl TabId {
             TabId::History => TabId::Git,
             TabId::Git => TabId::Hosts,
             TabId::Hosts => TabId::Processes,
-            TabId::Processes => TabId::All,
+            TabId::Processes => TabId::Sources,
+            TabId::Sources => TabId::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            TabId::All => TabId::Processes,
+            TabId::All => TabId::Sources,
             TabId::Commands => TabId::All,
             TabId::Agents => TabId::Commands,
             TabId::Files => TabId::Agents,
@@ -94,6 +99,7 @@ impl TabId {
             TabId::Git => TabId::History,
             TabId::Hosts => TabId::Git,
             TabId::Processes => TabId::Hosts,
+            TabId::Sources => TabId::Processes,
         }
     }
 
@@ -104,6 +110,7 @@ impl TabId {
             TabId::History => cfg.features.shell_history,
             TabId::Hosts => cfg.features.remote_hosts,
             TabId::Processes => cfg.features.processes,
+            TabId::Sources => !cfg.custom_sources.is_empty(),
             _ => true,
         }
     }
@@ -390,6 +397,7 @@ pub enum ItemKind {
     Process,
     Container,
     Session,
+    CustomSourceItem,
 }
 
 /// Visual tone for status indicators.
@@ -537,6 +545,11 @@ pub enum ItemPayload {
         running: bool,
         is_default: bool,
     },
+    CustomSourceItem {
+        source_idx: usize,
+        raw_line: String,
+        fields: Vec<String>,
+    },
 }
 
 /// A single row in the launcher list.
@@ -639,6 +652,7 @@ pub enum ActionKind {
     StopSession,
     DeleteSession,
     PasteGitValue,
+    RunCustomSourceAction(LaunchTarget),
     CustomAction(usize),
 }
 

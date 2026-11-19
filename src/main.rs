@@ -56,6 +56,7 @@ fn main() -> Result<()> {
             TabId::Git => "git",
             TabId::Hosts => "hosts",
             TabId::Processes => "processes",
+            TabId::Sources => "sources",
         };
         let status = Command::new(bin)
             .args([

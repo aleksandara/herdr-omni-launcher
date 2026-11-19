@@ -44,6 +44,7 @@ impl App {
                 KeyCode::Char('7') => return self.switch_tab(TabId::Git),
                 KeyCode::Char('8') => return self.switch_tab(TabId::Hosts),
                 KeyCode::Char('9') => return self.switch_tab(TabId::Processes),
+                KeyCode::Char('0') => return self.switch_tab(TabId::Sources),
                 KeyCode::Char('a') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
                     return self.run_specific_action(ActionKind::ApproveAgent);
                 }
@@ -360,6 +361,12 @@ impl App {
                         return;
                     }
                 }
+                for &(rect, idx) in &self.regions.source_sub_tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_source_idx(idx);
+                        return;
+                    }
+                }
                 if rect_contains(self.regions.preview_toggle, col, row) {
                     self.show_preview = !self.show_preview;
                     if self.show_preview {
@@ -433,6 +440,15 @@ impl App {
         self.activate_current_tab();
     }
 
+    fn switch_source_idx(&mut self, idx: usize) {
+        let len = self.ctx.config.custom_sources.len();
+        if len == 0 || idx >= len || self.source_idx == idx {
+            return;
+        }
+        self.source_idx = idx;
+        self.activate_current_tab();
+    }
+
     fn handle_left_empty(&mut self) {
         match self.active_tab {
             TabId::Agents => {
@@ -447,6 +463,13 @@ impl App {
             TabId::Files => self.switch_file_mode(self.file_mode.prev_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.prev()),
             TabId::Processes => self.switch_process_mode(self.process_mode.prev()),
+            TabId::Sources => {
+                let len = self.ctx.config.custom_sources.len();
+                if len > 0 {
+                    let prev = if self.source_idx == 0 { len - 1 } else { self.source_idx - 1 };
+                    self.switch_source_idx(prev);
+                }
+            }
             _ => {}
         }
     }
@@ -465,6 +488,12 @@ impl App {
             TabId::Files => self.switch_file_mode(self.file_mode.next_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.next()),
             TabId::Processes => self.switch_process_mode(self.process_mode.next()),
+            TabId::Sources => {
+                let len = self.ctx.config.custom_sources.len();
+                if len > 0 {
+                    self.switch_source_idx((self.source_idx + 1) % len);
+                }
+            }
             _ => {}
         }
     }

@@ -8,6 +8,7 @@ pub mod history;
 pub mod hosts;
 pub mod processes;
 pub mod search;
+pub mod sources;
 pub mod tasks;
 
 use crate::model::{AppContext, FileSubMode, GitSubMode, LauncherItem, ProcessSubMode, TabId};
@@ -20,6 +21,7 @@ pub fn load_tab(
     file_mode: FileSubMode,
     git_mode: GitSubMode,
     process_mode: ProcessSubMode,
+    source_idx: usize,
     query: &str,
 ) -> Vec<LauncherItem> {
     match tab {
@@ -31,6 +33,7 @@ pub fn load_tab(
         TabId::Git => git::load_git(ctx, git_mode),
         TabId::Hosts => hosts::load_hosts(ctx),
         TabId::Processes => processes::load_processes(ctx, process_mode),
+        TabId::Sources => sources::load_custom_source(ctx, source_idx),
         TabId::All => load_all(ctx),
     }
 }

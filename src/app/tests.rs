@@ -89,6 +89,7 @@ use std::path::PathBuf;
             file_mode: FileSubMode::Files,
             git_mode: GitSubMode::All,
             process_mode: ProcessSubMode::All,
+            source_idx: 0,
             scope_filter: ScopeFilter::None,
             query: String::new(),
             items: Arc::new(Vec::new()),

@@ -36,6 +36,25 @@ pub struct LauncherConfig {
     pub custom_actions: Vec<CustomActionConfig>,
     pub projects: Vec<ProjectConfig>,
     pub snippets: Vec<SnippetConfig>,
+    pub custom_sources: Vec<CustomSourceConfig>,
+}
+
+/// User-defined external data source (`[[custom_sources]]` in `config.toml`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CustomSourceConfig {
+    pub name: String,
+    pub icon: String,
+    /// Shell command producing one item per line on stdout.
+    pub list_command: String,
+    /// Optional preview command supporting `{line}`, `{raw}`, `{0}`, `{1}`, ...
+    pub preview_command: Option<String>,
+    /// Action command executed on Enter, supporting `{line}`, `{raw}`, `{0}`, `{1}`, ...
+    pub action_command: String,
+    /// Launch target (`popup`, `pane`, `tab`).
+    pub target: LaunchTarget,
+    /// Optional field delimiter (defaults to whitespace).
+    pub delimiter: Option<String>,
 }
 
 /// Reusable prompt or command snippet (`[[snippets]]` in `config.toml`).
@@ -333,5 +352,22 @@ auto_submit = true
         assert_eq!(cfg.snippets.len(), 1);
         assert_eq!(cfg.snippets[0].title, "Review diff");
         assert!(cfg.snippets[0].auto_submit);
+    }
+
+    #[test]
+    fn deserializes_custom_sources() {
+        let toml_str = r#"
+[[custom_sources]]
+name = "k8s-pods"
+icon = "☸"
+list_command = "kubectl get pods -A --no-headers"
+preview_command = "kubectl describe pod -n {0} {1}"
+action_command = "kubectl logs -f -n {0} {1}"
+target = "pane"
+"#;
+        let cfg: LauncherConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(cfg.custom_sources.len(), 1);
+        assert_eq!(cfg.custom_sources[0].name, "k8s-pods");
+        assert_eq!(cfg.custom_sources[0].target, LaunchTarget::Pane);
     }
 }

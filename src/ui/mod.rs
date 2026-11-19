@@ -28,6 +28,7 @@ pub struct UiRegions {
     pub file_sub_tabs: Vec<(Rect, FileSubMode)>,
     pub git_sub_tabs: Vec<(Rect, GitSubMode)>,
     pub process_sub_tabs: Vec<(Rect, ProcessSubMode)>,
+    pub source_sub_tabs: Vec<(Rect, usize)>,
     pub list_area: Rect,
     pub list_scroll_offset: usize,
     pub preview_area: Rect,
@@ -49,6 +50,8 @@ pub struct UiState<'a> {
     pub enabled_file_modes: &'a [FileSubMode],
     pub git_mode: GitSubMode,
     pub process_mode: ProcessSubMode,
+    pub source_idx: usize,
+    pub custom_source_names: &'a [String],
     pub scope_filter: ScopeFilter,
     pub query: &'a str,
     pub is_loading: bool,
@@ -79,7 +82,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
 
     let has_sub_bar = matches!(
         state.active_tab,
-        TabId::Files | TabId::Git | TabId::Processes
+        TabId::Files | TabId::Git | TabId::Processes | TabId::Sources
     );
     let constraints = if has_sub_bar {
         vec![
@@ -263,6 +266,27 @@ fn render_sub_bar(
                 spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
             }
         }
+        TabId::Sources => {
+            for (idx, name) in state.custom_source_names.iter().enumerate() {
+                let active = idx == state.source_idx;
+                let text = format!(" {name} ");
+                let width = Span::raw(&text).width() as u16;
+                let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+                regions.source_sub_tabs.push((rect, idx));
+                x = x.saturating_add(width + 1);
+
+                let style = if active {
+                    Style::default()
+                        .bg(t.surface1)
+                        .fg(t.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().bg(t.surface_dim).fg(t.overlay1)
+                };
+                spans.push(Span::styled(text, style));
+                spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
+            }
+        }
         _ => {}
     }
 
@@ -326,6 +350,7 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
             (TabId::Git, _) => "  + staged · ~ unstaged · Enter hunk · ^K actions",
             (TabId::Hosts, _) => "  Type to filter remote hosts · Enter attach",
             (TabId::Processes, _) => "  Filter ports & processes · ←/→ sub-mode · ^X terminate",
+            (TabId::Sources, _) => "  Filter custom source · ←/→ switch source · Enter run",
         };
         spans.push(Span::styled(hint, Style::default().fg(t.overlay0)));
     } else if state.is_agent_pane && state.active_tab == TabId::Files {
@@ -461,6 +486,8 @@ mod tests {
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
             process_mode: ProcessSubMode::All,
+            source_idx: 0,
+            custom_source_names: &[],
             scope_filter: ScopeFilter::None,
             query: "",
             is_loading: false,
@@ -517,6 +544,8 @@ mod tests {
                 enabled_file_modes: &FileSubMode::ALL,
                 git_mode: GitSubMode::All,
                 process_mode: ProcessSubMode::All,
+                source_idx: 0,
+                custom_source_names: &[],
                 scope_filter: ScopeFilter::None,
                 query: "",
                 is_loading: false,
@@ -564,6 +593,8 @@ mod tests {
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
             process_mode: ProcessSubMode::All,
+            source_idx: 0,
+            custom_source_names: &[],
             scope_filter: ScopeFilter::None,
             query: "",
             is_loading: false,

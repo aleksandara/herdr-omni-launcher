@@ -566,6 +566,48 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 highlight_line: None,
             }
         }
+        ItemPayload::CustomSourceItem {
+            source_idx,
+            raw_line,
+            fields,
+        } => {
+            let mut lines = Vec::new();
+            if let Some(src) = ctx.config.custom_sources.get(*source_idx)
+                && let Some(prev_tpl) = &src.preview_command
+                && !prev_tpl.trim().is_empty()
+            {
+                let cmd = crate::providers::sources::expand_source_template(
+                    prev_tpl, raw_line, fields,
+                );
+                if let Ok(out) = Command::new("sh")
+                    .args(["-c", &cmd])
+                    .current_dir(&ctx.cwd)
+                    .output()
+                {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    lines.extend(
+                        ansi::parse_ansi_lines(&text)
+                            .into_iter()
+                            .take(MAX_PREVIEW_LINES),
+                    );
+                }
+            }
+            if lines.is_empty() {
+                lines.push(Line::from(raw_line.clone()));
+                if fields.len() > 1 {
+                    lines.push(Line::default());
+                    for (i, f) in fields.iter().enumerate() {
+                        lines.push(Line::from(format!("{{{i}}} = {f}")));
+                    }
+                }
+            }
+            PreviewContent {
+                title: item.title.clone(),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
     }
 }
 
