@@ -1,8 +1,10 @@
 //! Live full-text code search provider using ripgrep (`rg --vimgrep`).
 
 use crate::model::{AppContext, ItemKind, ItemPayload, LauncherItem, StatusTone};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const MAX_MATCHES: usize = 300;
 
@@ -38,17 +40,59 @@ pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
     let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
     let grep = ctx.config.tools.grep.as_str();
     if grep != "native" {
-        let mut args = vec!["--vimgrep", "--smart-case", "--max-count", "8"];
+        let mut args = vec![
+            "--no-heading",
+            "--line-number",
+            "--with-filename",
+            "--null",
+            "--smart-case",
+            "--max-count",
+            "8",
+        ];
         if let Some(g) = glob_opt {
             args.push("-g");
             args.push(g);
         }
         args.push("--");
         args.push(pattern);
-        if let Ok(out) = Command::new(grep).args(&args).current_dir(root).output()
-            && (out.status.success() || !out.stdout.is_empty())
+        if let Ok(mut child) = Command::new(grep)
+            .args(&args)
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
         {
-            return parse_vimgrep_output(root, &String::from_utf8_lossy(&out.stdout));
+            let mut items = Vec::new();
+            let mut seen: HashSet<(String, usize)> = HashSet::new();
+            if let Some(stdout) = child.stdout.take() {
+                let mut reader = BufReader::new(stdout);
+                let mut line_buf = Vec::new();
+                while items.len() < MAX_MATCHES {
+                    line_buf.clear();
+                    match reader.read_until(b'\n', &mut line_buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let line = String::from_utf8_lossy(&line_buf);
+                            let line = line.trim_end_matches(['\r', '\n']);
+                            if let Some(item) = parse_match_line(root, line, &mut seen) {
+                                items.push(item);
+                            }
+                        }
+                    }
+                }
+            }
+            if items.len() >= MAX_MATCHES {
+                let _ = child.kill();
+                let _ = child.wait();
+                return items;
+            }
+            let status = child.wait().ok();
+            // Exit code 0 (matches) and 1 (no matches) are authoritative; do not fall back.
+            if !items.is_empty()
+                || status.is_some_and(|s| matches!(s.code(), Some(0 | 1)))
+            {
+                return items;
+            }
         }
     }
     native_grep(root, pattern, glob_opt)
@@ -145,57 +189,68 @@ pub fn native_grep(base_dir: &Path, query: &str, glob_opt: Option<&str>) -> Vec<
     items
 }
 
-/// Parse `rg --vimgrep` lines (`file:line:col:text`) into [`LauncherItem`]s.
+fn parse_match_line(
+    base_dir: &Path,
+    line: &str,
+    seen: &mut HashSet<(String, usize)>,
+) -> Option<LauncherItem> {
+    let (rel_path, line_str, snippet) = if let Some((path, rest)) = line.split_once('\0') {
+        let (ln, text) = rest.split_once(':')?;
+        (path, ln, text)
+    } else {
+        let mut parts = line.splitn(4, ':');
+        let path = parts.next()?;
+        let ln = parts.next()?;
+        let _col = parts.next()?;
+        let text = parts.next()?;
+        (path, ln, text)
+    };
+    let line_num = line_str.parse::<usize>().ok()?;
+    if !seen.insert((rel_path.to_string(), line_num)) {
+        return None;
+    }
+    let trimmed_snippet = snippet.trim();
+    let full_path = base_dir.join(rel_path);
+
+    Some(LauncherItem {
+        id: format!("rg:{rel_path}:{line_num}"),
+        kind: ItemKind::SearchMatch,
+        title: format!("{rel_path}:{line_num}"),
+        subtitle: trimmed_snippet.to_string(),
+        meta: format!("L{line_num}"),
+        shortcut: None,
+        indent: 0,
+        tree_key: None,
+        parent_keys: Vec::new(),
+        has_children: false,
+        is_focused: false,
+        status_glyph: None,
+        status_tone: StatusTone::Normal,
+        icon: "🔎".to_string(),
+        icon_color: None,
+        search_extra: trimmed_snippet.to_string(),
+        score_boost: 0,
+        payload: ItemPayload::SearchMatch {
+            path: full_path,
+            rel_path: rel_path.to_string(),
+            line_num,
+        },
+    })
+}
+
+/// Parse `rg --null` (`file\0line:text`) or `rg --vimgrep` (`file:line:col:text`) lines into [`LauncherItem`]s.
+#[cfg(test)]
 #[must_use]
 pub fn parse_vimgrep_output(base_dir: &Path, text: &str) -> Vec<LauncherItem> {
     let mut items = Vec::new();
+    let mut seen = HashSet::new();
     for line in text.lines() {
         if items.len() >= MAX_MATCHES {
             break;
         }
-        let mut parts = line.splitn(4, ':');
-        let Some(rel_path) = parts.next() else {
-            continue;
-        };
-        let Some(line_str) = parts.next() else {
-            continue;
-        };
-        let Some(_col_str) = parts.next() else {
-            continue;
-        };
-        let Some(snippet) = parts.next() else {
-            continue;
-        };
-        let Ok(line_num) = line_str.parse::<usize>() else {
-            continue;
-        };
-        let trimmed_snippet = snippet.trim();
-        let full_path = base_dir.join(rel_path);
-
-        items.push(LauncherItem {
-            id: format!("rg:{rel_path}:{line_num}"),
-            kind: ItemKind::SearchMatch,
-            title: format!("{rel_path}:{line_num}"),
-            subtitle: trimmed_snippet.to_string(),
-            meta: format!("L{line_num}"),
-            shortcut: None,
-            indent: 0,
-            tree_key: None,
-            parent_keys: Vec::new(),
-            has_children: false,
-            is_focused: false,
-            status_glyph: None,
-            status_tone: StatusTone::Normal,
-            icon: "🔎".to_string(),
-            icon_color: None,
-            search_extra: trimmed_snippet.to_string(),
-            score_boost: 0,
-            payload: ItemPayload::SearchMatch {
-                path: full_path,
-                rel_path: rel_path.to_string(),
-                line_num,
-            },
-        });
+        if let Some(item) = parse_match_line(base_dir, line, &mut seen) {
+            items.push(item);
+        }
     }
     items
 }
@@ -209,9 +264,23 @@ fn search_pane_outputs(ctx: &AppContext, pattern: &str) -> Vec<LauncherItem> {
     };
     let needle = pattern.to_ascii_lowercase();
     let mut items = Vec::new();
-    for agent in snap.panes.iter().chain(snap.agents.iter()) {
+    let mut seen_panes: HashSet<String> = HashSet::new();
+    let all_panes = snap
+        .panes
+        .iter()
+        .chain(snap.agents.iter())
+        .chain(snap.tabs.iter().flat_map(|t| t.panes.iter()))
+        .chain(
+            snap.workspaces
+                .iter()
+                .flat_map(|w| w.tabs.iter().flat_map(|t| t.panes.iter())),
+        );
+    for agent in all_panes {
         if items.len() >= MAX_MATCHES {
             break;
+        }
+        if agent.pane_id.is_empty() || !seen_panes.insert(agent.pane_id.clone()) {
+            continue;
         }
         let Ok(raw) = ctx.client.pane_read(&agent.pane_id, 400) else {
             continue;
@@ -296,12 +365,23 @@ mod tests {
 
     #[test]
     fn parses_vimgrep_output_lines() {
-        let sample = "src/main.rs:12:5:fn main() -> Result<()> {\nsrc/ui.rs:42:10:    let theme = state.theme;\n";
+        let sample = "src/main.rs:12:5:fn main() -> Result<()> {\nsrc/main.rs:12:20:fn main() -> Result<()> {\nsrc/ui.rs:42:10:    let theme = state.theme;\n";
         let items = parse_vimgrep_output(Path::new("/repo"), sample);
+        // Duplicate matches on line 12 are deduplicated.
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "src/main.rs:12");
         assert_eq!(items[0].subtitle, "fn main() -> Result<()> {");
         assert_eq!(items[1].meta, "L42");
+    }
+
+    #[test]
+    fn parses_null_delimited_filenames_containing_colons() {
+        let sample = "logs/2026-01-01T12:00:00.log\x0017:ERROR: something failed\n";
+        let items = parse_vimgrep_output(Path::new("/repo"), sample);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "logs/2026-01-01T12:00:00.log:17");
+        assert_eq!(items[0].subtitle, "ERROR: something failed");
+        assert_eq!(items[0].meta, "L17");
     }
 
     #[test]
