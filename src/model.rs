@@ -255,16 +255,20 @@ pub enum GitSubMode {
     Commits,
     Worktrees,
     Stashes,
+    PullRequests,
+    Issues,
 }
 
 impl GitSubMode {
-    pub const ALL: [GitSubMode; 6] = [
+    pub const ALL: [GitSubMode; 8] = [
         GitSubMode::All,
         GitSubMode::Status,
         GitSubMode::Branches,
         GitSubMode::Commits,
         GitSubMode::Worktrees,
         GitSubMode::Stashes,
+        GitSubMode::PullRequests,
+        GitSubMode::Issues,
     ];
 
     #[must_use]
@@ -276,6 +280,8 @@ impl GitSubMode {
             GitSubMode::Commits => "Commits",
             GitSubMode::Worktrees => "Worktrees",
             GitSubMode::Stashes => "Stashes",
+            GitSubMode::PullRequests => "PRs",
+            GitSubMode::Issues => "Issues",
         }
     }
 
@@ -287,19 +293,23 @@ impl GitSubMode {
             GitSubMode::Branches => GitSubMode::Commits,
             GitSubMode::Commits => GitSubMode::Worktrees,
             GitSubMode::Worktrees => GitSubMode::Stashes,
-            GitSubMode::Stashes => GitSubMode::All,
+            GitSubMode::Stashes => GitSubMode::PullRequests,
+            GitSubMode::PullRequests => GitSubMode::Issues,
+            GitSubMode::Issues => GitSubMode::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            GitSubMode::All => GitSubMode::Stashes,
+            GitSubMode::All => GitSubMode::Issues,
             GitSubMode::Status => GitSubMode::All,
             GitSubMode::Branches => GitSubMode::Status,
             GitSubMode::Commits => GitSubMode::Branches,
             GitSubMode::Worktrees => GitSubMode::Commits,
             GitSubMode::Stashes => GitSubMode::Worktrees,
+            GitSubMode::PullRequests => GitSubMode::Stashes,
+            GitSubMode::Issues => GitSubMode::PullRequests,
         }
     }
 }
@@ -364,6 +374,8 @@ pub enum ItemKind {
     GitWorktree,
     GitStash,
     GitDiffExpr,
+    GitHubPr,
+    GitHubIssue,
     SearchMatch,
     HistoryCmd,
     Host,
@@ -444,6 +456,25 @@ pub enum ItemPayload {
     },
     GitDiffExpr {
         expr: String,
+        git_root: PathBuf,
+    },
+    GitHubPr {
+        number: u64,
+        title: String,
+        branch: String,
+        author: String,
+        url: String,
+        is_draft: bool,
+        body: String,
+        git_root: PathBuf,
+    },
+    GitHubIssue {
+        number: u64,
+        title: String,
+        author: String,
+        url: String,
+        labels: Vec<String>,
+        body: String,
         git_root: PathBuf,
     },
     SearchMatch {
@@ -561,6 +592,9 @@ pub enum ActionKind {
     ApplyStash,
     PopStash,
     DropStash,
+    OpenGitHubWeb,
+    CheckoutPrWorktree,
+    SpawnAgentForGitHubItem,
     OpenPortUrl,
     CopyPortOrUrl,
     KillPortProcess { force: bool },

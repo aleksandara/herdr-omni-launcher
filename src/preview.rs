@@ -395,6 +395,86 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 highlight_line: None,
             }
         }
+        ItemPayload::GitHubPr {
+            number,
+            title,
+            branch,
+            author,
+            url,
+            is_draft,
+            body,
+            git_root,
+        } => {
+            let mut lines = vec![
+                Line::from(format!(
+                    "PR #{number}: {title}{}",
+                    if *is_draft { " (draft)" } else { "" }
+                )),
+                Line::from(format!("Author:  {author}")),
+                Line::from(format!("Branch:  {branch}")),
+                Line::from(format!("URL:     {url}")),
+                Line::default(),
+            ];
+            if !body.trim().is_empty() {
+                for l in body.lines().take(30) {
+                    lines.push(Line::from(l.to_string()));
+                }
+                lines.push(Line::default());
+            }
+            let num_s = number.to_string();
+            if let Ok(out) = Command::new("gh")
+                .args(["pr", "diff", "--name-only", &num_s])
+                .current_dir(git_root)
+                .output()
+                && out.status.success()
+            {
+                let files: Vec<&str> = std::str::from_utf8(&out.stdout)
+                    .unwrap_or("")
+                    .lines()
+                    .take(30)
+                    .collect();
+                if !files.is_empty() {
+                    lines.push(Line::from("Changed files:"));
+                    for f in files {
+                        lines.push(Line::from(format!("  {f}")));
+                    }
+                }
+            }
+            PreviewContent {
+                title: format!("PR #{number}"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
+        ItemPayload::GitHubIssue {
+            number,
+            title,
+            author,
+            url,
+            labels,
+            body,
+            ..
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Issue #{number}: {title}")),
+                Line::from(format!("Author:  {author}")),
+            ];
+            if !labels.is_empty() {
+                lines.push(Line::from(format!("Labels:  {}", labels.join(", "))));
+            }
+            lines.push(Line::from(format!("URL:     {url}")));
+            lines.push(Line::default());
+            for l in body.lines().take(60) {
+                lines.push(Line::from(l.to_string()));
+            }
+            PreviewContent {
+                title: format!("Issue #{number}"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
     }
 }
 

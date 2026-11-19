@@ -802,6 +802,66 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::GitHubPr { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenGitHubWeb,
+                label: "Open PR in browser".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::CheckoutPrWorktree,
+                label: "Checkout PR in Herdr worktree".into(),
+                shortcut: "Ctrl+W",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgentForGitHubItem,
+                label: "Checkout PR in worktree + spawn AI agent".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                label: format!("Compare PR branch in {diff}"),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteGitValue,
+                label: "Paste PR summary into pane".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+        ],
+        ItemPayload::GitHubIssue { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenGitHubWeb,
+                label: "Open issue in browser".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgentForGitHubItem,
+                label: "Create worktree + spawn AI agent for issue".into(),
+                shortcut: "Ctrl+W",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteGitValue,
+                label: "Paste issue summary into pane".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+        ],
     };
 
     let ctx_tag = item_context_tag(item);
@@ -842,7 +902,9 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         | ItemPayload::GitBranch { .. }
         | ItemPayload::GitCommit { .. }
         | ItemPayload::GitStash { .. }
-        | ItemPayload::GitDiffExpr { .. } => "git",
+        | ItemPayload::GitDiffExpr { .. }
+        | ItemPayload::GitHubPr { .. }
+        | ItemPayload::GitHubIssue { .. } => "git",
         ItemPayload::Pane { .. }
         | ItemPayload::Tab { .. }
         | ItemPayload::Workspace { .. }

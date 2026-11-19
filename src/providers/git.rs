@@ -18,6 +18,8 @@ pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
             GitSubMode::Worktrees => load_worktrees(root, &mut items),
             GitSubMode::Commits => load_commits(root, &mut items),
             GitSubMode::Stashes => load_stashes(root, &mut items),
+            GitSubMode::PullRequests => load_github_prs(root, &mut items),
+            GitSubMode::Issues => load_github_issues(root, &mut items),
             GitSubMode::All => {}
         }
         return items;
@@ -475,6 +477,207 @@ pub fn parse_stash_list(root: &Path, text: &str, items: &mut Vec<LauncherItem>) 
     }
 }
 
+fn load_github_prs(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("gh")
+        .args([
+            "pr",
+            "list",
+            "--limit",
+            "30",
+            "--json",
+            "number,title,headRefName,author,url,isDraft,body",
+        ])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    parse_gh_prs_json(root, &String::from_utf8_lossy(&out.stdout), items);
+}
+
+pub fn parse_gh_prs_json(root: &Path, raw: &str, items: &mut Vec<LauncherItem>) {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
+    let Some(arr) = val.as_array() else {
+        return;
+    };
+    for pr in arr {
+        let Some(number) = pr.get("number").and_then(serde_json::Value::as_u64) else {
+            continue;
+        };
+        let title = pr
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let branch = pr
+            .get("headRefName")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let author = pr
+            .get("author")
+            .and_then(|a| a.get("login"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let url = pr
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let is_draft = pr
+            .get("isDraft")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let body = pr
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        items.push(LauncherItem {
+            id: format!("gh_pr:{number}"),
+            kind: ItemKind::GitHubPr,
+            title: format!("#{number}  {title}"),
+            subtitle: format!("{author} · {branch}"),
+            meta: if is_draft {
+                "draft".to_string()
+            } else {
+                "PR".to_string()
+            },
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some(if is_draft { "○" } else { "●" }),
+            status_tone: if is_draft {
+                StatusTone::Muted
+            } else {
+                StatusTone::Done
+            },
+            icon: "🔀".to_string(),
+            icon_color: None,
+            search_extra: format!("pr #{number} {title} {branch} {author}"),
+            score_boost: 15,
+            payload: ItemPayload::GitHubPr {
+                number,
+                title,
+                branch,
+                author,
+                url,
+                is_draft,
+                body,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
+fn load_github_issues(root: &Path, items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("gh")
+        .args([
+            "issue",
+            "list",
+            "--limit",
+            "30",
+            "--json",
+            "number,title,author,url,labels,body",
+        ])
+        .current_dir(root)
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    parse_gh_issues_json(root, &String::from_utf8_lossy(&out.stdout), items);
+}
+
+pub fn parse_gh_issues_json(root: &Path, raw: &str, items: &mut Vec<LauncherItem>) {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
+    let Some(arr) = val.as_array() else {
+        return;
+    };
+    for issue in arr {
+        let Some(number) = issue.get("number").and_then(serde_json::Value::as_u64) else {
+            continue;
+        };
+        let title = issue
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let author = issue
+            .get("author")
+            .and_then(|a| a.get("login"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let url = issue
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let labels: Vec<String> = issue
+            .get("labels")
+            .and_then(serde_json::Value::as_array)
+            .map(|ls| {
+                ls.iter()
+                    .filter_map(|l| l.get("name").and_then(serde_json::Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let body = issue
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let label_str = labels.join(", ");
+        items.push(LauncherItem {
+            id: format!("gh_issue:{number}"),
+            kind: ItemKind::GitHubIssue,
+            title: format!("#{number}  {title}"),
+            subtitle: if label_str.is_empty() {
+                author.clone()
+            } else {
+                format!("{author} · {label_str}")
+            },
+            meta: "issue".to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("●"),
+            status_tone: StatusTone::Accent,
+            icon: "🎯".to_string(),
+            icon_color: None,
+            search_extra: format!("issue #{number} {title} {author} {label_str}"),
+            score_boost: 10,
+            payload: ItemPayload::GitHubIssue {
+                number,
+                title,
+                author,
+                url,
+                labels,
+                body,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,5 +740,23 @@ mod tests {
         assert_eq!(items[0].title, "fix: handle A | B | C");
         assert_eq!(items[0].subtitle, "abc1234 · Alice");
         assert_eq!(items[0].meta, "2 hours ago");
+    }
+
+    #[test]
+    fn parses_github_prs_and_issues_json() {
+        let pr_json = r#"[{"number":42,"title":"Add PR tab","headRefName":"feat/pr-tab","author":{"login":"alice"},"url":"https://github.com/o/r/pull/42","isDraft":false,"body":"desc"}]"#;
+        let mut prs = Vec::new();
+        parse_gh_prs_json(Path::new("/repo"), pr_json, &mut prs);
+        assert_eq!(prs.len(), 1);
+        assert_eq!(prs[0].title, "#42  Add PR tab");
+        assert_eq!(prs[0].subtitle, "alice · feat/pr-tab");
+        assert_eq!(prs[0].meta, "PR");
+
+        let issue_json = r#"[{"number":7,"title":"Fix crash","author":{"login":"bob"},"url":"https://github.com/o/r/issues/7","labels":[{"name":"bug"}],"body":"stack"}]"#;
+        let mut issues = Vec::new();
+        parse_gh_issues_json(Path::new("/repo"), issue_json, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].title, "#7  Fix crash");
+        assert_eq!(issues[0].subtitle, "bob · bug");
     }
 }

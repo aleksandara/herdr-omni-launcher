@@ -177,7 +177,9 @@ pub(super) fn git_root_of(item: &LauncherItem, fallback: &Path) -> std::path::Pa
         | ItemPayload::GitBranch { git_root, .. }
         | ItemPayload::GitCommit { git_root, .. }
         | ItemPayload::GitStash { git_root, .. }
-        | ItemPayload::GitDiffExpr { git_root, .. } => git_root.clone(),
+        | ItemPayload::GitDiffExpr { git_root, .. }
+        | ItemPayload::GitHubPr { git_root, .. }
+        | ItemPayload::GitHubIssue { git_root, .. } => git_root.clone(),
         ItemPayload::GitWorktree { path, .. } => path.clone(),
         _ => fallback.to_path_buf(),
     }

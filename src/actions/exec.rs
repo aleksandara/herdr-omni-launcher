@@ -424,6 +424,90 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::StayOpen)
         }
+        ActionKind::OpenGitHubWeb => {
+            let url = match &item.payload {
+                ItemPayload::GitHubPr { url, .. } | ItemPayload::GitHubIssue { url, .. } => {
+                    Some(url.as_str())
+                }
+                _ => None,
+            };
+            if let Some(u) = url
+                && !u.is_empty()
+            {
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                let _ = Command::new(opener).arg(u).spawn();
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::CheckoutPrWorktree => {
+            if let ItemPayload::GitHubPr {
+                branch, git_root, ..
+            } = &item.payload
+            {
+                let _ = Command::new("git")
+                    .args(["fetch", "origin", branch])
+                    .current_dir(git_root)
+                    .output();
+                ctx.client.worktree_create(git_root, branch)?;
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::SpawnAgentForGitHubItem => {
+            match &item.payload {
+                ItemPayload::GitHubPr {
+                    number,
+                    title,
+                    branch,
+                    url,
+                    git_root,
+                    ..
+                } => {
+                    let _ = Command::new("git")
+                        .args(["fetch", "origin", branch])
+                        .current_dir(git_root)
+                        .output();
+                    ctx.client.worktree_create(git_root, branch)?;
+                    if let Ok(snap) = ctx.client.session_snapshot()
+                        && let Some(pid) = snap.focused_pane_id
+                    {
+                        let _ = ctx
+                            .client
+                            .agent_start(&format!("pr-{number}"), "claude", &pid);
+                        let _ = ctx.client.send_prompt_to_pane(
+                            &pid,
+                            &format!("Review PR #{number}: {title} ({url}) on branch {branch}"),
+                        );
+                    }
+                }
+                ItemPayload::GitHubIssue {
+                    number,
+                    title,
+                    url,
+                    git_root,
+                    ..
+                } => {
+                    let branch = format!("issue-{number}");
+                    ctx.client.worktree_create(git_root, &branch)?;
+                    if let Ok(snap) = ctx.client.session_snapshot()
+                        && let Some(pid) = snap.focused_pane_id
+                    {
+                        let _ = ctx
+                            .client
+                            .agent_start(&format!("issue-{number}"), "claude", &pid);
+                        let _ = ctx.client.send_prompt_to_pane(
+                            &pid,
+                            &format!("Work on issue #{number}: {title} ({url})"),
+                        );
+                    }
+                }
+                _ => {}
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
         ActionKind::OpenPortUrl => {
             if let ItemPayload::Port { port, .. } = &item.payload {
                 let url = format!("http://localhost:{port}");
@@ -536,6 +620,9 @@ pub fn execute_action(
                     let escaped: Vec<String> = expr.split_whitespace().map(shell_escape).collect();
                     format!("{diff} diff {}", escaped.join(" "))
                 }
+                ItemPayload::GitHubPr { branch, .. } => {
+                    format!("{diff} diff {}", shell_escape(branch))
+                }
                 _ => format!("{diff} diff"),
             };
             launch_command_at(ctx, target, &dir, &cmd)
@@ -555,6 +642,12 @@ pub fn execute_action(
                     ItemPayload::GitBranch { name, .. } => format!("{name} "),
                     ItemPayload::GitCommit { hash, .. } => format!("{hash} "),
                     ItemPayload::GitStash { reference, .. } => format!("{reference} "),
+                    ItemPayload::GitHubPr {
+                        number, title, url, ..
+                    } => format!("PR #{number}: {title} ({url}) "),
+                    ItemPayload::GitHubIssue {
+                        number, title, url, ..
+                    } => format!("Issue #{number}: {title} ({url}) "),
                     _ => String::new(),
                 };
                 if !val.is_empty() {
