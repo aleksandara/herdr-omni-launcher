@@ -754,6 +754,36 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::Process { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::CopyPid,
+                label: "Copy PID".into(),
+                shortcut: "Enter",
+                icon: "",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::KillProcess { force: false },
+                label: "Terminate process (SIGTERM)".into(),
+                shortcut: "Ctrl+X",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::KillProcess { force: true },
+                label: "Force kill process (SIGKILL)".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCommand,
+                label: "Copy command line".into(),
+                shortcut: "Ctrl+Y",
+                icon: "",
+                is_default: false,
+            },
+        ],
         ItemPayload::Session { .. } => vec![
             ActionEntry {
                 kind: ActionKind::AttachSession,
@@ -825,7 +855,8 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         ItemPayload::Command { .. }
         | ItemPayload::HistoryCmd { .. }
         | ItemPayload::Host { .. }
-        | ItemPayload::Port { .. } => "command",
+        | ItemPayload::Port { .. }
+        | ItemPayload::Process { .. } => "command",
     }
 }
 
@@ -1140,7 +1171,9 @@ pub fn execute_action(
                         item.title.clone()
                     }
                 }
-                ItemPayload::HistoryCmd { command } => command.clone(),
+                ItemPayload::HistoryCmd { command } | ItemPayload::Process { command, .. } => {
+                    command.clone()
+                }
                 _ => item.title.clone(),
             };
             copy_to_clipboard(&text);
@@ -1263,6 +1296,22 @@ pub fn execute_action(
                 run_checked(Command::new("kill").args([sig, pid]), "kill")?;
             }
             Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::KillProcess { force } => {
+            if let ItemPayload::Process { pid, .. } = &item.payload {
+                let sig = if force { "-KILL" } else { "-TERM" };
+                run_checked(Command::new("kill").args([sig, pid]), "kill")?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::CopyPid => {
+            match &item.payload {
+                ItemPayload::Process { pid, .. } | ItemPayload::Port { pid, .. } => {
+                    copy_to_clipboard(pid);
+                }
+                _ => {}
+            }
+            Ok(ExecOutcome::CloseLauncher)
         }
         ActionKind::AttachSession => {
             if let ItemPayload::Session { name, .. } = &item.payload {
@@ -2234,6 +2283,27 @@ mod tests {
         assert!(port_actions
             .iter()
             .any(|a| a.kind == ActionKind::KillPortProcess { force: false }));
+
+        let proc_item = make_item(
+            ItemKind::Process,
+            ItemPayload::Process {
+                pid: "456".into(),
+                ppid: "1".into(),
+                cpu: "12.3".into(),
+                mem: "1.4".into(),
+                user: "alice".into(),
+                name: "node".into(),
+                command: "node server.js".into(),
+            },
+        );
+        let proc_actions = actions_for_item(&proc_item, &cfg);
+        assert!(proc_actions.iter().any(|a| a.kind == ActionKind::CopyPid));
+        assert!(proc_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::KillProcess { force: false }));
+        assert!(proc_actions
+            .iter()
+            .any(|a| a.kind == ActionKind::KillProcess { force: true }));
 
         let session = make_item(
             ItemKind::Session,

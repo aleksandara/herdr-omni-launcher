@@ -79,16 +79,10 @@ pub fn load_commands(ctx: &AppContext) -> Vec<LauncherItem> {
             load_herdr_internal_actions(&mut v);
             v
         });
-        let h_ports = s.spawn(|| {
-            let mut v = Vec::new();
-            load_listening_ports(&mut v);
-            v
-        });
 
         let mut items = h_user.join().unwrap_or_default();
         items.extend(h_plugin.join().unwrap_or_default());
         items.extend(h_internal.join().unwrap_or_default());
-        items.extend(h_ports.join().unwrap_or_default());
         items
     })
 }
@@ -493,72 +487,6 @@ fn read_user_config() -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn load_listening_ports(items: &mut Vec<LauncherItem>) {
-    let Ok(out) = Command::new("lsof")
-        .args(["-iTCP", "-sTCP:LISTEN", "-nP"])
-        .output()
-    else {
-        return;
-    };
-    if !out.status.success() {
-        return;
-    }
-    parse_lsof_ports(&String::from_utf8_lossy(&out.stdout), items);
-}
-
-pub fn parse_lsof_ports(text: &str, items: &mut Vec<LauncherItem>) {
-    let mut seen: HashSet<(u16, String)> = HashSet::new();
-    for line in text.lines().skip(1) {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 9 {
-            continue;
-        }
-        let process = cols[0];
-        let pid = cols[1];
-        // Find the TCP address column (usually the token before "(LISTEN)")
-        let addr = cols
-            .iter()
-            .rev()
-            .find(|c| c.contains(':') && !c.starts_with('('))
-            .copied()
-            .unwrap_or("");
-        let Some((_, port_str)) = addr.rsplit_once(':') else {
-            continue;
-        };
-        let Ok(port) = port_str.parse::<u16>() else {
-            continue;
-        };
-        if !seen.insert((port, pid.to_string())) {
-            continue;
-        }
-        items.push(LauncherItem {
-            id: format!("port:{port}:{pid}"),
-            kind: ItemKind::Port,
-            title: format!(":{port}  {process}"),
-            subtitle: format!("pid {pid} · {addr}"),
-            meta: "port".to_string(),
-            shortcut: None,
-            indent: 0,
-            tree_key: None,
-            parent_keys: Vec::new(),
-            has_children: false,
-            is_focused: false,
-            status_glyph: Some("●"),
-            status_tone: StatusTone::Done,
-            icon: "🔌".to_string(),
-            icon_color: None,
-            search_extra: format!("port {port} {process} {pid} {addr} localhost:{port}"),
-            score_boost: 5,
-            payload: ItemPayload::Port {
-                port,
-                pid: pid.to_string(),
-                process: process.to_string(),
-                address: addr.to_string(),
-            },
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,20 +532,5 @@ key = "prefix+h"
             &vec!["prefix+,".to_string(), "F2".to_string()]
         );
         assert_eq!(map.get("hash_cmd").unwrap(), &vec!["prefix+#".to_string()]);
-    }
-
-    #[test]
-    fn parses_lsof_listening_ports() {
-        let sample = "\
-COMMAND     PID        USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
-node      12345 user   22u  IPv4 0x1    0t0  TCP *:3000 (LISTEN)
-node      12345 user   23u  IPv6 0x2    0t0  TCP [::1]:3000 (LISTEN)
-postgres   9999 user   10u  IPv4 0x3    0t0  TCP 127.0.0.1:5432 (LISTEN)
-";
-        let mut items = Vec::new();
-        parse_lsof_ports(sample, &mut items);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].title, ":3000  node");
-        assert_eq!(items[1].title, ":5432  postgres");
     }
 }

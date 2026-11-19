@@ -7,7 +7,7 @@ use crate::config::LaunchTarget;
 use crate::fuzzy::FuzzyEngine;
 use crate::model::{
     ActionEntry, ActionKind, AppContext, FileSubMode, GitSubMode, ItemKind, ItemPayload,
-    LauncherItem, ScopeFilter, StatusTone, TabId,
+    LauncherItem, ProcessSubMode, ScopeFilter, StatusTone, TabId,
 };
 use crate::mru::MruStore;
 use crate::preview::{PreviewContent, load_preview};
@@ -41,6 +41,7 @@ enum CacheKey {
     Hosts,
     Files(FileSubMode),
     Git(GitSubMode),
+    Processes(ProcessSubMode),
 }
 
 struct LoadResult {
@@ -79,6 +80,7 @@ pub struct App {
     active_tab: TabId,
     file_mode: FileSubMode,
     git_mode: GitSubMode,
+    process_mode: ProcessSubMode,
     scope_filter: ScopeFilter,
 
     query: String,
@@ -186,6 +188,7 @@ impl App {
             active_tab,
             file_mode,
             git_mode: GitSubMode::All,
+            process_mode: ProcessSubMode::All,
             scope_filter: ScopeFilter::None,
             query: String::new(),
             items: Arc::new(Vec::new()),
@@ -280,6 +283,7 @@ impl App {
                     file_mode: self.file_mode,
                     enabled_file_modes: &enabled_file_modes,
                     git_mode: self.git_mode,
+                    process_mode: self.process_mode,
                     scope_filter: self.scope_filter,
                     query: &self.query,
                     is_loading: self.loading_key == Some(self.current_cache_key()),
@@ -387,6 +391,7 @@ impl App {
             TabId::Hosts => CacheKey::Hosts,
             TabId::Files => CacheKey::Files(self.file_mode),
             TabId::Git => CacheKey::Git(self.git_mode),
+            TabId::Processes => CacheKey::Processes(self.process_mode),
         }
     }
 
@@ -415,11 +420,19 @@ impl App {
         let tab = self.active_tab;
         let file_mode = self.file_mode;
         let git_mode = self.git_mode;
+        let process_mode = self.process_mode;
         let query = self.query.clone();
         let tx = self.load_tx.clone();
 
         std::thread::spawn(move || {
-            let items = Arc::new(providers::load_tab(&ctx, tab, file_mode, git_mode, &query));
+            let items = Arc::new(providers::load_tab(
+                &ctx,
+                tab,
+                file_mode,
+                git_mode,
+                process_mode,
+                &query,
+            ));
             let _ = tx.send(LoadResult {
                 key,
                 items,
@@ -446,10 +459,18 @@ impl App {
         let tab = self.active_tab;
         let file_mode = self.file_mode;
         let git_mode = self.git_mode;
+        let process_mode = self.process_mode;
         let query = self.query.clone();
         let tx = self.load_tx.clone();
         std::thread::spawn(move || {
-            let items = Arc::new(providers::load_tab(&ctx, tab, file_mode, git_mode, &query));
+            let items = Arc::new(providers::load_tab(
+                &ctx,
+                tab,
+                file_mode,
+                git_mode,
+                process_mode,
+                &query,
+            ));
             let _ = tx.send(LoadResult {
                 key,
                 items,
@@ -509,6 +530,7 @@ impl App {
                 TabId::Search,
                 FileSubMode::Files,
                 GitSubMode::All,
+                ProcessSubMode::All,
                 &query,
             ));
             let _ = tx.send(LoadResult {
@@ -717,6 +739,7 @@ impl App {
                 KeyCode::Char('6') => return self.switch_tab(TabId::History),
                 KeyCode::Char('7') => return self.switch_tab(TabId::Git),
                 KeyCode::Char('8') => return self.switch_tab(TabId::Hosts),
+                KeyCode::Char('9') => return self.switch_tab(TabId::Processes),
                 KeyCode::Enter => return self.open_actions_modal(),
                 _ => {}
             }
@@ -806,6 +829,22 @@ impl App {
                 }
                 KeyCode::Char('x') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
                     self.run_quick_action(ActionKind::CloseTarget);
+                    return;
+                }
+                KeyCode::Char('x') if self.active_tab == TabId::Processes => {
+                    if let Some(item) = self.selected_item().cloned() {
+                        match item.payload {
+                            ItemPayload::Port { .. } => {
+                                self.run_specific_action(ActionKind::KillPortProcess {
+                                    force: false,
+                                });
+                            }
+                            ItemPayload::Process { .. } => {
+                                self.run_specific_action(ActionKind::KillProcess { force: false });
+                            }
+                            _ => {}
+                        }
+                    }
                     return;
                 }
                 _ => {}
@@ -993,6 +1032,12 @@ impl App {
                         return;
                     }
                 }
+                for &(rect, mode) in &self.regions.process_sub_tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_process_mode(mode);
+                        return;
+                    }
+                }
                 if rect_contains(self.regions.preview_toggle, col, row) {
                     self.show_preview = !self.show_preview;
                     if self.show_preview {
@@ -1058,6 +1103,14 @@ impl App {
         self.activate_current_tab();
     }
 
+    fn switch_process_mode(&mut self, mode: ProcessSubMode) {
+        if self.process_mode == mode {
+            return;
+        }
+        self.process_mode = mode;
+        self.activate_current_tab();
+    }
+
     fn handle_left_empty(&mut self) {
         match self.active_tab {
             TabId::Agents => {
@@ -1071,6 +1124,7 @@ impl App {
             }
             TabId::Files => self.switch_file_mode(self.file_mode.prev_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.prev()),
+            TabId::Processes => self.switch_process_mode(self.process_mode.prev()),
             _ => {}
         }
     }
@@ -1088,6 +1142,7 @@ impl App {
             }
             TabId::Files => self.switch_file_mode(self.file_mode.next_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.next()),
+            TabId::Processes => self.switch_process_mode(self.process_mode.next()),
             _ => {}
         }
     }
@@ -1653,6 +1708,7 @@ mod tests {
             active_tab: initial_tab,
             file_mode: FileSubMode::Files,
             git_mode: GitSubMode::All,
+            process_mode: ProcessSubMode::All,
             scope_filter: ScopeFilter::None,
             query: String::new(),
             items: Arc::new(Vec::new()),

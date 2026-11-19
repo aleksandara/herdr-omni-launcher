@@ -93,6 +93,54 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 highlight_line: None,
             }
         }
+        ItemPayload::Process {
+            pid,
+            ppid,
+            cpu,
+            mem,
+            user,
+            name,
+            command,
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Process:  {name}")),
+                Line::from(format!("PID:      {pid}  (PPID {ppid})")),
+                Line::from(format!("User:     {user}")),
+                Line::from(format!("Usage:    {cpu}% CPU · {mem}% MEM")),
+                Line::from(format!("Command:  {command}")),
+                Line::default(),
+            ];
+            if let Ok(out) = Command::new("ps")
+                .args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,stat,command"])
+                .output()
+                && out.status.success()
+            {
+                for l in String::from_utf8_lossy(&out.stdout).lines() {
+                    lines.push(Line::from(l.to_string()));
+                }
+            }
+            if let Ok(out) = Command::new("lsof")
+                .args(["-Pan", "-p", pid, "-iTCP", "-sTCP:LISTEN"])
+                .output()
+                && !out.stdout.is_empty()
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let port_lines: Vec<&str> = text.lines().collect();
+                if port_lines.len() > 1 {
+                    lines.push(Line::default());
+                    lines.push(Line::from("Listening Ports:"));
+                    for l in port_lines.into_iter().take(12) {
+                        lines.push(Line::from(l.to_string()));
+                    }
+                }
+            }
+            PreviewContent {
+                title: format!("{name} (pid {pid})"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
         ItemPayload::Session {
             name,
             running,

@@ -21,10 +21,11 @@ pub enum TabId {
     History,
     Git,
     Hosts,
+    Processes,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 8] = [
+    pub const ALL: [TabId; 9] = [
         TabId::All,
         TabId::Commands,
         TabId::Agents,
@@ -33,6 +34,7 @@ impl TabId {
         TabId::History,
         TabId::Git,
         TabId::Hosts,
+        TabId::Processes,
     ];
 
     #[must_use]
@@ -46,6 +48,7 @@ impl TabId {
             TabId::History => "History",
             TabId::Git => "Git",
             TabId::Hosts => "Hosts",
+            TabId::Processes => "Processes",
         }
     }
 
@@ -60,6 +63,7 @@ impl TabId {
             TabId::History => "🕘",
             TabId::Git => "🌿",
             TabId::Hosts => "🌐",
+            TabId::Processes => "⚙",
         }
     }
 
@@ -73,14 +77,15 @@ impl TabId {
             TabId::Search => TabId::History,
             TabId::History => TabId::Git,
             TabId::Git => TabId::Hosts,
-            TabId::Hosts => TabId::All,
+            TabId::Hosts => TabId::Processes,
+            TabId::Processes => TabId::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            TabId::All => TabId::Hosts,
+            TabId::All => TabId::Processes,
             TabId::Commands => TabId::All,
             TabId::Agents => TabId::Commands,
             TabId::Files => TabId::Agents,
@@ -88,6 +93,7 @@ impl TabId {
             TabId::History => TabId::Search,
             TabId::Git => TabId::History,
             TabId::Hosts => TabId::Git,
+            TabId::Processes => TabId::Hosts,
         }
     }
 
@@ -97,6 +103,7 @@ impl TabId {
             TabId::Search => cfg.features.ripgrep_search,
             TabId::History => cfg.features.shell_history,
             TabId::Hosts => cfg.features.remote_hosts,
+            TabId::Processes => cfg.features.processes,
             _ => true,
         }
     }
@@ -297,6 +304,49 @@ impl GitSubMode {
     }
 }
 
+/// Sub-bar modes for the `Processes` tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProcessSubMode {
+    All,
+    Ports,
+    Running,
+}
+
+impl ProcessSubMode {
+    pub const ALL: [ProcessSubMode; 3] = [
+        ProcessSubMode::All,
+        ProcessSubMode::Ports,
+        ProcessSubMode::Running,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            ProcessSubMode::All => "All",
+            ProcessSubMode::Ports => "Listening Ports",
+            ProcessSubMode::Running => "Processes",
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            ProcessSubMode::All => ProcessSubMode::Ports,
+            ProcessSubMode::Ports => ProcessSubMode::Running,
+            ProcessSubMode::Running => ProcessSubMode::All,
+        }
+    }
+
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        match self {
+            ProcessSubMode::All => ProcessSubMode::Running,
+            ProcessSubMode::Ports => ProcessSubMode::All,
+            ProcessSubMode::Running => ProcessSubMode::Ports,
+        }
+    }
+}
+
 /// Semantic kind of a launcher item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -318,6 +368,7 @@ pub enum ItemKind {
     HistoryCmd,
     Host,
     Port,
+    Process,
     Session,
 }
 
@@ -414,6 +465,15 @@ pub enum ItemPayload {
         process: String,
         address: String,
     },
+    Process {
+        pid: String,
+        ppid: String,
+        cpu: String,
+        mem: String,
+        user: String,
+        name: String,
+        command: String,
+    },
     Session {
         name: String,
         running: bool,
@@ -504,6 +564,8 @@ pub enum ActionKind {
     OpenPortUrl,
     CopyPortOrUrl,
     KillPortProcess { force: bool },
+    KillProcess { force: bool },
+    CopyPid,
     AttachSession,
     StopSession,
     DeleteSession,

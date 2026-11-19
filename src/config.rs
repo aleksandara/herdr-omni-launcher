@@ -58,6 +58,7 @@ pub struct FeaturesConfig {
     pub ripgrep_search: bool,
     pub shell_history: bool,
     pub remote_hosts: bool,
+    pub processes: bool,
     pub bat_preview: bool,
     pub mru_ranking: bool,
 }
@@ -70,6 +71,7 @@ impl Default for FeaturesConfig {
             ripgrep_search: true,
             shell_history: true,
             remote_hosts: true,
+            processes: true,
             bat_preview: true,
             mru_ranking: true,
         }

@@ -1,7 +1,8 @@
 //! Ratatui UI renderer and hit-test regions for mouse interaction.
 
 use crate::model::{
-    ActionEntry, FileSubMode, GitSubMode, ItemKind, LauncherItem, ScopeFilter, StatusTone, TabId,
+    ActionEntry, FileSubMode, GitSubMode, ItemKind, LauncherItem, ProcessSubMode, ScopeFilter,
+    StatusTone, TabId,
 };
 use crate::preview::PreviewContent;
 use crate::theme::Theme;
@@ -25,6 +26,7 @@ pub struct UiRegions {
     pub tabs: Vec<(Rect, TabId)>,
     pub file_sub_tabs: Vec<(Rect, FileSubMode)>,
     pub git_sub_tabs: Vec<(Rect, GitSubMode)>,
+    pub process_sub_tabs: Vec<(Rect, ProcessSubMode)>,
     pub list_area: Rect,
     pub list_scroll_offset: usize,
     pub preview_area: Rect,
@@ -45,6 +47,7 @@ pub struct UiState<'a> {
     pub file_mode: FileSubMode,
     pub enabled_file_modes: &'a [FileSubMode],
     pub git_mode: GitSubMode,
+    pub process_mode: ProcessSubMode,
     pub scope_filter: ScopeFilter,
     pub query: &'a str,
     pub is_loading: bool,
@@ -73,7 +76,10 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
 
     frame.render_widget(Block::default().style(Style::default().bg(t.panel_bg)), area);
 
-    let has_sub_bar = matches!(state.active_tab, TabId::Files | TabId::Git);
+    let has_sub_bar = matches!(
+        state.active_tab,
+        TabId::Files | TabId::Git | TabId::Processes
+    );
     let constraints = if has_sub_bar {
         vec![
             Constraint::Length(1), // Top tab bar
@@ -294,6 +300,27 @@ fn render_sub_bar(
                 spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
             }
         }
+        TabId::Processes => {
+            for mode in ProcessSubMode::ALL {
+                let active = mode == state.process_mode;
+                let text = format!(" {} ", mode.label());
+                let width = Span::raw(&text).width() as u16;
+                let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
+                regions.process_sub_tabs.push((rect, mode));
+                x = x.saturating_add(width + 1);
+
+                let style = if active {
+                    Style::default()
+                        .bg(t.surface1)
+                        .fg(t.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().bg(t.surface_dim).fg(t.overlay1)
+                };
+                spans.push(Span::styled(text, style));
+                spans.push(Span::styled(" ", Style::default().bg(t.surface_dim)));
+            }
+        }
         _ => {}
     }
 
@@ -356,6 +383,7 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
             (TabId::History, _) => "  Type to filter shell history · Enter paste",
             (TabId::Git, _) => "  + staged · ~ unstaged · Enter hunk · ^K actions",
             (TabId::Hosts, _) => "  Type to filter remote hosts · Enter attach",
+            (TabId::Processes, _) => "  Filter ports & processes · ←/→ sub-mode · ^X terminate",
         };
         spans.push(Span::styled(hint, Style::default().fg(t.overlay0)));
     } else if state.is_agent_pane && state.active_tab == TabId::Files {
@@ -918,6 +946,7 @@ mod tests {
             file_mode: FileSubMode::Files,
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
+            process_mode: ProcessSubMode::All,
             scope_filter: ScopeFilter::None,
             query: "",
             is_loading: false,
@@ -973,6 +1002,7 @@ mod tests {
                 file_mode: FileSubMode::Files,
                 enabled_file_modes: &FileSubMode::ALL,
                 git_mode: GitSubMode::All,
+                process_mode: ProcessSubMode::All,
                 scope_filter: ScopeFilter::None,
                 query: "",
                 is_loading: false,
@@ -1019,6 +1049,7 @@ mod tests {
             file_mode: FileSubMode::Files,
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
+            process_mode: ProcessSubMode::All,
             scope_filter: ScopeFilter::None,
             query: "",
             is_loading: false,

@@ -65,6 +65,13 @@ description = "Open the omni-launcher directly on the remote Hosts tab"
 contexts = ["global", "workspace", "tab", "pane"]
 command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "hosts"]
 
+[[actions]]
+id = "open-processes"
+title = "Omni Launcher: Processes"
+description = "Open the omni-launcher directly on the Processes & Ports tab"
+contexts = ["global", "workspace", "tab", "pane"]
+command = ["./target/release/herdr-omni-launcher", "--open", "--tab", "processes"]
+
 [[panes]]
 id = "launcher"
 title = "Omni Launcher"
@@ -136,3 +143,12 @@ placement = "popup"
 width = "84%"
 height = "78%"
 command = ["./target/release/herdr-omni-launcher", "--tab", "hosts"]
+
+[[panes]]
+id = "processes"
+title = "Omni Launcher — Processes"
+description = "Listening ports and running processes"
+placement = "popup"
+width = "84%"
+height = "78%"
+command = ["./target/release/herdr-omni-launcher", "--tab", "processes"]
