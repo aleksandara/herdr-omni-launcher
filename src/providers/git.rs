@@ -61,7 +61,7 @@ pub fn load_git(ctx: &AppContext, mode: GitSubMode) -> Vec<LauncherItem> {
 
 fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {
     let Ok(out) = Command::new("git")
-        .args(["status", "--porcelain=v1", "-uall"])
+        .args(["status", "--porcelain=v1", "-z", "-uall"])
         .current_dir(root)
         .output()
     else {
@@ -71,104 +71,165 @@ fn load_status(root: &Path, items: &mut Vec<LauncherItem>) {
         return;
     }
 
-    let text = String::from_utf8_lossy(&out.stdout);
-    parse_status_porcelain(root, &text, items);
+    parse_status_porcelain_z(root, &out.stdout, items);
 }
 
-pub fn parse_status_porcelain(root: &Path, text: &str, items: &mut Vec<LauncherItem>) {
-    for line in text.lines() {
-        if line.len() < 4 {
+pub fn parse_status_porcelain_z(root: &Path, raw: &[u8], items: &mut Vec<LauncherItem>) {
+    let mut iter = raw.split(|&b| b == 0);
+    while let Some(entry) = iter.next() {
+        if entry.len() < 4 || entry[2] != b' ' || !entry[0].is_ascii() || !entry[1].is_ascii() {
             continue;
         }
+        let x = entry[0] as char;
+        let y = entry[1] as char;
+        let rel = String::from_utf8_lossy(&entry[3..]).to_string();
+        // In `-z` mode, rename/copy records are followed by a second NUL-terminated original path.
+        if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
+            let _ = iter.next();
+        }
+        push_status_items(root, x, y, rel, items);
+    }
+}
+
+#[cfg(test)]
+pub fn parse_status_porcelain(root: &Path, text: &str, items: &mut Vec<LauncherItem>) {
+    for line in text.lines() {
         let bytes = line.as_bytes();
+        if bytes.len() < 4 || bytes[2] != b' ' || !bytes[0].is_ascii() || !bytes[1].is_ascii() {
+            continue;
+        }
         let x = bytes[0] as char;
         let y = bytes[1] as char;
-        let rel = line[3..].trim().trim_matches('"').to_string();
-        let full = root.join(&rel);
+        let raw_path = &line[3..];
+        let rel_slice = if (matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C'))
+            && let Some((_, new_path)) = raw_path.split_once(" -> ")
+        {
+            new_path
+        } else {
+            raw_path
+        };
+        let rel = rel_slice.trim_matches('"').to_string();
+        push_status_items(root, x, y, rel, items);
+    }
+}
 
-        // Staged change (index column X)
-        if x != ' ' && x != '?' {
-            let code = x.to_string();
-            let tone = match x {
-                'A' => StatusTone::Done,
-                'D' => StatusTone::Blocked,
-                _ => StatusTone::Idle,
-            };
-            items.push(LauncherItem {
-                id: format!("git_staged:{rel}"),
-                kind: ItemKind::GitFile,
-                title: rel.clone(),
-                subtitle: format!("staged ({code})"),
-                meta: format!("staged:{code}"),
-                shortcut: None,
-                indent: 0,
-                tree_key: None,
-                parent_keys: Vec::new(),
-                has_children: false,
-                is_focused: false,
-                status_glyph: Some("✓"),
-                status_tone: tone,
-                icon: "🟢".to_string(),
+fn push_status_items(root: &Path, x: char, y: char, rel: String, items: &mut Vec<LauncherItem>) {
+    let full = root.join(&rel);
+
+    // Unmerged / merge conflict pairs emit a single conflict item.
+    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+        let code = format!("{x}{y}");
+        items.push(LauncherItem {
+            id: format!("git_conflict:{rel}"),
+            kind: ItemKind::GitFile,
+            title: rel.clone(),
+            subtitle: format!("conflict ({code})"),
+            meta: format!("conflict:{code}"),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("!"),
+            status_tone: StatusTone::Blocked,
+            icon: "⚠️".to_string(),
             icon_color: None,
-                search_extra: format!("staged index {code} {rel}"),
-                score_boost: 35,
-                payload: ItemPayload::GitFile {
-                    path: full.clone(),
-                    rel_path: rel.clone(),
-                    status_code: code,
-                    staged: true,
-                    git_root: root.to_path_buf(),
-                },
-            });
-        }
+            search_extra: format!("conflict unmerged {code} {rel}"),
+            score_boost: 40,
+            payload: ItemPayload::GitFile {
+                path: full,
+                rel_path: rel,
+                status_code: code,
+                staged: false,
+                git_root: root.to_path_buf(),
+            },
+        });
+        return;
+    }
 
-        // Unstaged / untracked change (working tree column Y)
-        if y != ' ' {
-            let code = if x == '?' && y == '?' {
-                "??".to_string()
+    // Staged change (index column X)
+    if x != ' ' && x != '?' {
+        let code = x.to_string();
+        let tone = match x {
+            'A' => StatusTone::Done,
+            'D' => StatusTone::Blocked,
+            _ => StatusTone::Idle,
+        };
+        items.push(LauncherItem {
+            id: format!("git_staged:{rel}"),
+            kind: ItemKind::GitFile,
+            title: rel.clone(),
+            subtitle: format!("staged ({code})"),
+            meta: format!("staged:{code}"),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("✓"),
+            status_tone: tone,
+            icon: "🟢".to_string(),
+            icon_color: None,
+            search_extra: format!("staged index {code} {rel}"),
+            score_boost: 35,
+            payload: ItemPayload::GitFile {
+                path: full.clone(),
+                rel_path: rel.clone(),
+                status_code: code,
+                staged: true,
+                git_root: root.to_path_buf(),
+            },
+        });
+    }
+
+    // Unstaged / untracked change (working tree column Y)
+    if y != ' ' {
+        let code = if x == '?' && y == '?' {
+            "??".to_string()
+        } else {
+            y.to_string()
+        };
+        let tone = match code.as_str() {
+            "??" | "A" => StatusTone::Done,
+            "D" => StatusTone::Blocked,
+            _ => StatusTone::Working,
+        };
+        items.push(LauncherItem {
+            id: format!("git_unstaged:{rel}"),
+            kind: ItemKind::GitFile,
+            title: rel.clone(),
+            subtitle: if code == "??" {
+                "untracked".to_string()
             } else {
-                y.to_string()
-            };
-            let tone = match code.as_str() {
-                "??" | "A" => StatusTone::Done,
-                "D" => StatusTone::Blocked,
-                _ => StatusTone::Working,
-            };
-            items.push(LauncherItem {
-                id: format!("git_unstaged:{rel}"),
-                kind: ItemKind::GitFile,
-                title: rel.clone(),
-                subtitle: if code == "??" {
-                    "untracked".to_string()
-                } else {
-                    format!("unstaged ({code})")
-                },
-                meta: if code == "??" {
-                    "untracked".to_string()
-                } else {
-                    format!("unstaged:{code}")
-                },
-                shortcut: None,
-                indent: 0,
-                tree_key: None,
-                parent_keys: Vec::new(),
-                has_children: false,
-                is_focused: false,
-                status_glyph: Some("●"),
-                status_tone: tone,
-                icon: "📝".to_string(),
+                format!("unstaged ({code})")
+            },
+            meta: if code == "??" {
+                "untracked".to_string()
+            } else {
+                format!("unstaged:{code}")
+            },
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("●"),
+            status_tone: tone,
+            icon: "📝".to_string(),
             icon_color: None,
-                search_extra: format!("unstaged working {code} {rel}"),
-                score_boost: 30,
-                payload: ItemPayload::GitFile {
-                    path: full,
-                    rel_path: rel,
-                    status_code: code,
-                    staged: false,
-                    git_root: root.to_path_buf(),
-                },
-            });
-        }
+            search_extra: format!("unstaged working {code} {rel}"),
+            score_boost: 30,
+            payload: ItemPayload::GitFile {
+                path: full,
+                rel_path: rel,
+                status_code: code,
+                staged: false,
+                git_root: root.to_path_buf(),
+            },
+        });
     }
 }
 
@@ -176,7 +237,7 @@ fn load_branches(root: &Path, items: &mut Vec<LauncherItem>) {
     let Ok(out) = Command::new("git")
         .args([
             "branch",
-            "--format=%(HEAD)|%(refname:short)|%(upstream:short)|%(subject)",
+            "--format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short)%x1f%(subject)",
         ])
         .current_dir(root)
         .output()
@@ -188,7 +249,7 @@ fn load_branches(root: &Path, items: &mut Vec<LauncherItem>) {
     }
 
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.splitn(4, '|');
+        let mut parts = line.splitn(4, '\x1f');
         let head = parts.next().unwrap_or("").trim();
         let name = parts.next().unwrap_or("").trim().to_string();
         let upstream = parts.next().unwrap_or("").trim();
@@ -238,7 +299,7 @@ fn load_branches(root: &Path, items: &mut Vec<LauncherItem>) {
 
 fn load_commits(root: &Path, items: &mut Vec<LauncherItem>) {
     let Ok(out) = Command::new("git")
-        .args(["log", "-n", "40", "--format=%h|%s|%an|%ar"])
+        .args(["log", "-n", "40", "--format=%h%x1f%an%x1f%ar%x1f%s"])
         .current_dir(root)
         .output()
     else {
@@ -248,12 +309,16 @@ fn load_commits(root: &Path, items: &mut Vec<LauncherItem>) {
         return;
     }
 
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.splitn(4, '|');
+    parse_commit_lines(root, &String::from_utf8_lossy(&out.stdout), items);
+}
+
+fn parse_commit_lines(root: &Path, text: &str, items: &mut Vec<LauncherItem>) {
+    for line in text.lines() {
+        let mut parts = line.splitn(4, '\x1f');
         let hash = parts.next().unwrap_or("").trim().to_string();
-        let summary = parts.next().unwrap_or("").trim().to_string();
         let author = parts.next().unwrap_or("").trim();
         let rel_time = parts.next().unwrap_or("").trim();
+        let summary = parts.next().unwrap_or("").trim().to_string();
         if hash.is_empty() {
             continue;
         }
@@ -299,8 +364,9 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
 
     let mut cur_path: Option<PathBuf> = None;
     let mut cur_branch = String::new();
+    let mut cur_bare = false;
 
-    let flush = |path: Option<PathBuf>, branch: String, items: &mut Vec<LauncherItem>| {
+    let flush = |path: Option<PathBuf>, branch: String, is_bare: bool, items: &mut Vec<LauncherItem>| {
         let Some(p) = path else {
             return;
         };
@@ -309,7 +375,9 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
             .and_then(|s| s.to_str())
             .unwrap_or("worktree")
             .to_string();
-        let b = if branch.is_empty() {
+        let b = if is_bare {
+            "bare".to_string()
+        } else if branch.is_empty() {
             "detached".to_string()
         } else {
             branch
@@ -338,9 +406,16 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
 
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if line.is_empty() {
-            flush(cur_path.take(), std::mem::take(&mut cur_branch), items);
+            flush(
+                cur_path.take(),
+                std::mem::take(&mut cur_branch),
+                std::mem::take(&mut cur_bare),
+                items,
+            );
         } else if let Some(rest) = line.strip_prefix("worktree ") {
-            cur_path = Some(PathBuf::from(rest.trim()));
+            cur_path = Some(PathBuf::from(rest.trim_end_matches('\r')));
+        } else if line == "bare" {
+            cur_bare = true;
         } else if let Some(rest) = line.strip_prefix("branch ") {
             cur_branch = rest
                 .trim()
@@ -349,7 +424,7 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
                 .to_string();
         }
     }
-    flush(cur_path.take(), cur_branch, items);
+    flush(cur_path.take(), cur_branch, cur_bare, items);
 }
 
 fn load_stashes(root: &Path, items: &mut Vec<LauncherItem>) {
@@ -428,5 +503,39 @@ mod tests {
         assert_eq!(items[3].id, "git_unstaged:src/app.rs");
         assert_eq!(items[4].id, "git_unstaged:notes.md");
         assert_eq!(items[4].meta, "untracked");
+    }
+
+    #[test]
+    fn handles_renames_conflicts_utf8_and_nul_porcelain() {
+        let mut items = Vec::new();
+        // Malformed UTF-8 prefix must not panic; rename splits on ` -> `; UU emits single conflict.
+        parse_status_porcelain(
+            Path::new("/repo"),
+            "ééé\nR  old.rs -> new.rs\nUU conflict.rs\n",
+            &mut items,
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "git_staged:new.rs");
+        assert_eq!(items[1].id, "git_conflict:conflict.rs");
+        assert_eq!(items[1].status_tone, StatusTone::Blocked);
+
+        // `-z` format handles renames with second NUL path and spaces in filenames.
+        let mut z_items = Vec::new();
+        let raw = b"R  new name.rs\0old name.rs\0??  leading space.txt\0";
+        parse_status_porcelain_z(Path::new("/repo"), raw, &mut z_items);
+        assert_eq!(z_items.len(), 2);
+        assert_eq!(z_items[0].title, "new name.rs");
+        assert_eq!(z_items[1].title, " leading space.txt");
+    }
+
+    #[test]
+    fn commit_subject_containing_pipes_is_preserved() {
+        let mut items = Vec::new();
+        let sample = "abc1234\x1fAlice\x1f2 hours ago\x1ffix: handle A | B | C\n";
+        parse_commit_lines(Path::new("/repo"), sample, &mut items);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "fix: handle A | B | C");
+        assert_eq!(items[0].subtitle, "abc1234 · Alice");
+        assert_eq!(items[0].meta, "2 hours ago");
     }
 }
