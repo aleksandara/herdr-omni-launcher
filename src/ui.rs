@@ -28,10 +28,13 @@ pub struct UiRegions {
     pub list_area: Rect,
     pub list_scroll_offset: usize,
     pub preview_area: Rect,
+    pub preview_scroll: u16,
+    pub preview_max_scroll: u16,
     pub preview_toggle: Rect,
     pub actions_button: Rect,
     pub action_modal_area: Rect,
     pub action_list_area: Rect,
+    pub action_scroll_offset: usize,
 }
 
 /// Snapshot of UI state passed to [`draw`].
@@ -123,8 +126,11 @@ fn render_input_modal(
     hint: &str,
     input: &str,
 ) {
-    let width = area.width.clamp(40, 72);
-    let height = 6u16.min(area.height.saturating_sub(2));
+    let width = area.width.min(72);
+    let height = 6u16.min(area.height.saturating_sub(2).max(1)).min(area.height);
+    if width == 0 || height == 0 {
+        return;
+    }
     let pos_x = area.x + (area.width.saturating_sub(width)) / 2;
     let pos_y = area.y + (area.height.saturating_sub(height)) / 2;
     let modal = Rect::new(pos_x, pos_y, width, height);
@@ -185,7 +191,7 @@ fn render_tab_bar(
     for &tab in state.enabled_tabs {
         let active = tab == state.active_tab;
         let text = format!(" {} {} ", tab.icon(), tab.label());
-        let width = text.chars().count() as u16;
+        let width = Span::raw(&text).width() as u16;
         let rect = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
         regions.tabs.push((rect, tab));
         x = x.saturating_add(width + 1);
@@ -382,7 +388,7 @@ fn render_body(
     render_list(frame, list_area, state, regions);
     if let Some(p_area) = preview_area {
         regions.preview_area = p_area;
-        render_preview(frame, p_area, state);
+        render_preview(frame, p_area, state, regions);
     }
 }
 
@@ -545,8 +551,8 @@ fn build_list_item<'a>(
         .or_else(|| (!item.meta.is_empty()).then_some(item.meta.as_str()));
 
     if let Some(rt) = right_text {
-        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-        let rt_len = rt.chars().count() + 2;
+        let used: usize = spans.iter().map(Span::width).sum();
+        let rt_len = Span::raw(rt).width() + 2;
         if (width as usize) > used + rt_len + 2 {
             let pad = (width as usize) - used - rt_len;
             spans.push(Span::styled(
@@ -563,7 +569,12 @@ fn build_list_item<'a>(
     ListItem::new(Line::from(spans)).style(Style::default().bg(row_bg))
 }
 
-fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
+fn render_preview(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &UiState<'_>,
+    regions: &mut UiRegions,
+) {
     let t = state.theme;
     let title = if state.preview.title.is_empty() {
         " Preview ".to_string()
@@ -579,25 +590,32 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
 
     let inner_width = area.width.saturating_sub(2).max(1) as usize;
     let inner_height = area.height.saturating_sub(2) as usize;
-    let visual_rows: usize = state
-        .preview
-        .lines
-        .iter()
-        .map(|l| {
-            let w = l.width();
-            if w == 0 {
-                1
-            } else {
-                w.div_ceil(inner_width)
-            }
-        })
-        .sum();
-    let max_scroll = visual_rows.saturating_sub(inner_height) as u16;
+    let mut visual_rows: usize = 0;
+    let mut highlight_visual_row: Option<usize> = None;
+    for (idx, line) in state.preview.lines.iter().enumerate() {
+        if state.preview.highlight_line == Some(idx) {
+            highlight_visual_row = Some(visual_rows);
+        }
+        let w = line.width();
+        visual_rows += if w == 0 { 1 } else { w.div_ceil(inner_width) };
+    }
+    let max_scroll = visual_rows.saturating_sub(inner_height).min(u16::MAX as usize) as u16;
     let scroll_y = match state.preview_scroll {
         Some(s) => s.min(max_scroll),
         None if state.preview.tail_to_bottom && inner_height > 0 => max_scroll,
-        None => 0,
+        None => {
+            if let Some(hl_row) = highlight_visual_row
+                && inner_height > 0
+            {
+                let centered = hl_row.saturating_sub(inner_height / 2);
+                centered.min(max_scroll as usize) as u16
+            } else {
+                0
+            }
+        }
     };
+    regions.preview_scroll = scroll_y;
+    regions.preview_max_scroll = max_scroll;
 
     let lines: Vec<Line<'static>> = if let Some(hl_idx) = state.preview.highlight_line {
         state
@@ -654,12 +672,15 @@ fn render_footer(
 
     let action_btn = " Actions ^K ";
     let btn_len = action_btn.len() as u16;
-    let mut spans = vec![Span::styled(hints, Style::default().fg(t.overlay1))];
+    let mut spans = Vec::new();
 
     if area.width > btn_len + 10 {
-        let used = spans[0].content.chars().count() as u16;
-        if area.width > used + btn_len {
-            let pad = area.width - used - btn_len;
+        let max_hint_cols = area.width.saturating_sub(btn_len + 1) as usize;
+        let truncated = truncate_to_width(&hints, max_hint_cols);
+        let used = Span::raw(&truncated).width() as u16;
+        spans.push(Span::styled(truncated, Style::default().fg(t.overlay1)));
+        let pad = area.width.saturating_sub(used + btn_len);
+        if pad > 0 {
             spans.push(Span::styled(" ".repeat(pad as usize), Style::default()));
         }
         regions.actions_button = Rect::new(
@@ -675,12 +696,38 @@ fn render_footer(
                 .fg(t.accent)
                 .add_modifier(Modifier::BOLD),
         ));
+    } else {
+        spans.push(Span::styled(hints, Style::default().fg(t.overlay1)));
     }
 
     frame.render_widget(
         Paragraph::new(Line::from(spans)).style(Style::default().bg(t.panel_bg)),
         area,
     );
+}
+
+fn truncate_to_width(text: &str, max_width: usize) -> String {
+    if Span::raw(text).width() <= max_width {
+        return text.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut width = 0usize;
+    let budget = max_width.saturating_sub(1);
+    for ch in text.chars() {
+        let mut buf = [0u8; 4];
+        let s: &str = ch.encode_utf8(&mut buf);
+        let cw = Span::raw(s).width();
+        if width + cw > budget {
+            break;
+        }
+        out.push(ch);
+        width += cw;
+    }
+    out.push('…');
+    out
 }
 
 fn render_actions_modal(
@@ -690,12 +737,16 @@ fn render_actions_modal(
     regions: &mut UiRegions,
 ) {
     let t = state.theme;
-    let width = area.width.clamp(32, 54);
-    let height = (state.actions.len() as u16 + 5)
-        .min(area.height.saturating_sub(2))
-        .max(6);
-    let pos_x = area.right().saturating_sub(width + 2);
-    let pos_y = area.bottom().saturating_sub(height + 2);
+    let width = area.width.min(54);
+    let desired_h = (state.actions.len() as u16).saturating_add(5).max(6);
+    let height = desired_h
+        .min(area.height.saturating_sub(2).max(1))
+        .min(area.height);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let pos_x = area.right().saturating_sub(width + 2).max(area.x);
+    let pos_y = area.bottom().saturating_sub(height + 2).max(area.y);
     let modal = Rect::new(pos_x, pos_y, width, height);
     regions.action_modal_area = modal;
 
@@ -730,10 +781,15 @@ fn render_actions_modal(
     );
 
     regions.action_list_area = chunks[2];
+    let list_height = chunks[2].height as usize;
+    let offset = compute_scroll_offset(state.action_selected, 0, list_height, state.actions.len());
+    regions.action_scroll_offset = offset;
     let rows: Vec<ListItem<'_>> = state
         .actions
         .iter()
         .enumerate()
+        .skip(offset)
+        .take(list_height)
         .map(|(idx, act)| {
             let sel = idx == state.action_selected;
             let bg = if sel { t.surface0 } else { t.surface_dim };
@@ -752,8 +808,8 @@ fn render_actions_modal(
                 ),
             ];
             if !act.shortcut.is_empty() {
-                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                let sc_len = act.shortcut.len() + 2;
+                let used: usize = spans.iter().map(Span::width).sum();
+                let sc_len = Span::raw(act.shortcut).width() + 2;
                 if (chunks[2].width as usize) > used + sc_len {
                     let pad = (chunks[2].width as usize) - used - sc_len;
                     spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bg)));
@@ -888,5 +944,114 @@ mod tests {
             .unwrap();
         assert_eq!(regions.tabs.len(), TabId::ALL.len());
         assert_eq!(regions.file_sub_tabs.len(), FileSubMode::ALL.len());
+    }
+
+    #[test]
+    fn narrow_and_short_modals_do_not_panic() {
+        use crate::model::ActionKind;
+
+        let theme = Theme::catppuccin_latte();
+        let preview = PreviewContent::default();
+        let collapsed = HashSet::new();
+        let actions: Vec<ActionEntry> = (0..15)
+            .map(|i| ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: format!("Action {i}"),
+                shortcut: "Enter",
+                icon: "",
+                is_default: i == 0,
+            })
+            .collect();
+
+        for (w, h) in [(20, 5), (30, 8), (10, 4)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).unwrap();
+            let state = UiState {
+                theme: &theme,
+                active_tab: TabId::Files,
+                enabled_tabs: &TabId::ALL,
+                file_mode: FileSubMode::Files,
+                enabled_file_modes: &FileSubMode::ALL,
+                git_mode: GitSubMode::All,
+                scope_filter: ScopeFilter::None,
+                query: "",
+                is_loading: false,
+                is_agent_pane: false,
+                items: &[],
+                visible: &[],
+                selected: 0,
+                scroll_offset: 0,
+                collapsed_keys: &collapsed,
+                marked_ids: &collapsed,
+                show_preview: false,
+                preview: &preview,
+                preview_scroll: None,
+                actions_open: true,
+                action_query: "",
+                actions: &actions,
+                action_selected: 12,
+                input_modal: Some(("Prompt", "Enter text", "hello")),
+                status_message: Some("A very long status message that should truncate before the actions button"),
+            };
+            let mut regions = UiRegions::default();
+            terminal.draw(|f| draw(f, &state, &mut regions)).unwrap();
+            assert!(regions.action_modal_area.right() <= w);
+            assert!(regions.action_modal_area.bottom() <= h);
+        }
+    }
+
+    #[test]
+    fn emoji_tab_widths_and_preview_highlight_scroll() {
+        let backend = TestBackend::new(120, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let theme = Theme::catppuccin_latte();
+        let preview = PreviewContent {
+            title: "test.rs".to_string(),
+            lines: (0..60).map(|i| Line::from(format!("line {i}"))).collect(),
+            highlight_line: Some(30),
+            tail_to_bottom: false,
+        };
+        let collapsed = HashSet::new();
+        let state = UiState {
+            theme: &theme,
+            active_tab: TabId::Agents,
+            enabled_tabs: &TabId::ALL,
+            file_mode: FileSubMode::Files,
+            enabled_file_modes: &FileSubMode::ALL,
+            git_mode: GitSubMode::All,
+            scope_filter: ScopeFilter::None,
+            query: "",
+            is_loading: false,
+            is_agent_pane: false,
+            items: &[],
+            visible: &[],
+            selected: 0,
+            scroll_offset: 0,
+            collapsed_keys: &collapsed,
+            marked_ids: &collapsed,
+            show_preview: true,
+            preview: &preview,
+            preview_scroll: None,
+            actions_open: false,
+            action_query: "",
+            actions: &[],
+            action_selected: 0,
+            input_modal: None,
+            status_message: None,
+        };
+        let mut regions = UiRegions::default();
+        terminal.draw(|f| draw(f, &state, &mut regions)).unwrap();
+
+        // Tab with emoji (" 🤖 Agents ") has display width 11, not char count 10.
+        let agents_rect = regions
+            .tabs
+            .iter()
+            .find(|(_, t)| *t == TabId::Agents)
+            .map(|(r, _)| *r)
+            .unwrap();
+        assert_eq!(agents_rect.width, 11);
+        // Highlighted line 30 should auto-scroll into view.
+        assert!(regions.preview_scroll > 0);
+        assert!(regions.preview_max_scroll > 0);
     }
 }

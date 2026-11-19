@@ -885,7 +885,8 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if self.actions_open {
                     if rect_contains(self.regions.action_list_area, col, row) {
-                        let idx = (row - self.regions.action_list_area.y) as usize;
+                        let idx = self.regions.action_scroll_offset
+                            + (row - self.regions.action_list_area.y) as usize;
                         if let Some(act) = self.filtered_actions.get(idx).cloned() {
                             self.actions_open = false;
                             self.run_specific_action(act.kind);
@@ -1032,14 +1033,9 @@ impl App {
     }
 
     fn scroll_preview(&mut self, delta: isize) {
-        let base = self.preview_scroll.unwrap_or_else(|| {
-            if self.preview.tail_to_bottom {
-                self.preview.lines.len().saturating_sub(10) as u16
-            } else {
-                0
-            }
-        });
-        let next = (base as isize + delta).max(0) as u16;
+        let base = self.preview_scroll.unwrap_or(self.regions.preview_scroll);
+        let max_scroll = self.regions.preview_max_scroll;
+        let next = (base as isize + delta).clamp(0, max_scroll as isize) as u16;
         self.preview_scroll = Some(next);
     }
 
