@@ -8,6 +8,7 @@ pub mod history;
 pub mod hosts;
 pub mod processes;
 pub mod search;
+pub mod tasks;
 
 use crate::model::{AppContext, FileSubMode, GitSubMode, LauncherItem, ProcessSubMode, TabId};
 

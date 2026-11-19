@@ -79,8 +79,10 @@ pub fn load_commands(ctx: &AppContext) -> Vec<LauncherItem> {
             load_herdr_internal_actions(&mut v);
             v
         });
+        let h_tasks = s.spawn(|| crate::providers::tasks::load_project_tasks(ctx));
 
-        let mut items = h_user.join().unwrap_or_default();
+        let mut items = h_tasks.join().unwrap_or_default();
+        items.extend(h_user.join().unwrap_or_default());
         items.extend(h_plugin.join().unwrap_or_default());
         items.extend(h_internal.join().unwrap_or_default());
         items
