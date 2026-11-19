@@ -15,6 +15,8 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
     let git_ui = &cfg.tools.git_ui;
     let browser = &cfg.tools.file_browser;
     let tilish = cfg.uses_tilish();
+    let editor_target = cfg.launch.editor_target;
+    let browser_target = cfg.launch.browser_target;
 
     let mut actions = match &item.payload {
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => vec![
@@ -26,8 +28,8 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: true,
             },
             ActionEntry {
-                kind: ActionKind::OpenEditorIn(LaunchTarget::Pane),
-                label: format!("Open in {editor} (new pane)"),
+                kind: ActionKind::OpenEditorIn(editor_target),
+                label: format!("Open in {editor} ({})", target_label(editor_target)),
                 shortcut: "Ctrl+E",
                 icon: "📝",
                 is_default: false,
@@ -104,8 +106,8 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
             }
             list.extend([
                 ActionEntry {
-                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Pane),
-                    label: format!("Open {browser} (new pane)"),
+                    kind: ActionKind::OpenBrowserIn(browser_target),
+                    label: format!("Open {browser} ({})", target_label(browser_target)),
                     shortcut: "Ctrl+E",
                     icon: "📁",
                     is_default: false,
@@ -857,7 +859,10 @@ pub fn execute_action(
         }
         ActionKind::OpenEditorIn(target) => {
             if let Some(path) = file_or_dir_path(item) {
-                let dir = path.parent().unwrap_or(&ctx.cwd);
+                let dir = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(&ctx.cwd);
                 let line = match &item.payload {
                     ItemPayload::SearchMatch { line_num, .. } => Some(*line_num),
                     ItemPayload::File { .. } => ctx.query_line,
@@ -1103,7 +1108,8 @@ pub fn execute_action(
                     if let Some(cmd) = shell_command {
                         expand_env_vars(cmd)
                     } else if let Some(args) = herdr_subcommand {
-                        format!("herdr {}", args.join(" "))
+                        let escaped: Vec<String> = args.iter().map(|a| shell_escape(a)).collect();
+                        format!("herdr {}", escaped.join(" "))
                     } else {
                         return Ok(ExecOutcome::CloseLauncher);
                     }
@@ -1128,7 +1134,8 @@ pub fn execute_action(
                     } else if let Some((p, a)) = plugin_action {
                         format!("herdr plugin action invoke {p}.{a}")
                     } else if let Some(args) = herdr_subcommand {
-                        format!("herdr {}", args.join(" "))
+                        let escaped: Vec<String> = args.iter().map(|a| shell_escape(a)).collect();
+                        format!("herdr {}", escaped.join(" "))
                     } else {
                         item.title.clone()
                     }
@@ -1141,10 +1148,12 @@ pub fn execute_action(
         }
         ActionKind::CheckoutBranch => {
             if let ItemPayload::GitBranch { name, git_root } = &item.payload {
-                let _ = Command::new("git")
-                    .args(["checkout", name])
-                    .current_dir(git_root)
-                    .output();
+                run_checked(
+                    Command::new("git")
+                        .args(["checkout", name])
+                        .current_dir(git_root),
+                    "git checkout",
+                )?;
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -1170,12 +1179,14 @@ pub fn execute_action(
                 if let Some(ws_id) = target_ws {
                     ctx.client.worktree_remove(&ws_id)?;
                 } else {
-                    let root = git_root_of(item, &ctx.cwd);
-                    let _ = Command::new("git")
-                        .args(["worktree", "remove"])
-                        .arg(path)
-                        .current_dir(root)
-                        .output();
+                    let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
+                    run_checked(
+                        Command::new("git")
+                            .args(["worktree", "remove"])
+                            .arg(path)
+                            .current_dir(root),
+                        "git worktree remove",
+                    )?;
                 }
             }
             Ok(ExecOutcome::StayOpen)
@@ -1187,10 +1198,12 @@ pub fn execute_action(
                 ..
             } = &item.payload
             {
-                let _ = Command::new("git")
-                    .args(["stash", "apply", reference])
-                    .current_dir(git_root)
-                    .output();
+                run_checked(
+                    Command::new("git")
+                        .args(["stash", "apply", reference])
+                        .current_dir(git_root),
+                    "git stash apply",
+                )?;
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -1201,10 +1214,12 @@ pub fn execute_action(
                 ..
             } = &item.payload
             {
-                let _ = Command::new("git")
-                    .args(["stash", "pop", reference])
-                    .current_dir(git_root)
-                    .output();
+                run_checked(
+                    Command::new("git")
+                        .args(["stash", "pop", reference])
+                        .current_dir(git_root),
+                    "git stash pop",
+                )?;
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -1215,10 +1230,12 @@ pub fn execute_action(
                 ..
             } = &item.payload
             {
-                let _ = Command::new("git")
-                    .args(["stash", "drop", reference])
-                    .current_dir(git_root)
-                    .output();
+                run_checked(
+                    Command::new("git")
+                        .args(["stash", "drop", reference])
+                        .current_dir(git_root),
+                    "git stash drop",
+                )?;
             }
             Ok(ExecOutcome::StayOpen)
         }
@@ -1243,7 +1260,7 @@ pub fn execute_action(
         ActionKind::KillPortProcess { force } => {
             if let ItemPayload::Port { pid, .. } = &item.payload {
                 let sig = if force { "-KILL" } else { "-TERM" };
-                let _ = Command::new("kill").args([sig, pid]).output();
+                run_checked(Command::new("kill").args([sig, pid]), "kill")?;
             }
             Ok(ExecOutcome::StayOpen)
         }
@@ -1314,7 +1331,10 @@ pub fn execute_action(
                 ItemPayload::GitCommit { hash, .. } => {
                     format!("{diff} diff {}", shell_escape(hash))
                 }
-                ItemPayload::GitDiffExpr { expr, .. } => format!("{diff} diff {expr}"),
+                ItemPayload::GitDiffExpr { expr, .. } => {
+                    let escaped: Vec<String> = expr.split_whitespace().map(shell_escape).collect();
+                    format!("{diff} diff {}", escaped.join(" "))
+                }
                 _ => format!("{diff} diff"),
             };
             launch_command_at(ctx, target, &dir, &cmd)
@@ -1400,18 +1420,48 @@ fn render_custom_command(ctx: &AppContext, item: &LauncherItem, template: &str, 
         _ => String::new(),
     };
 
-    expand_env_vars(template)
-        .replace("{path}", &path_str)
-        .replace("{dir}", &dir_str)
-        .replace("{cwd}", &dir_str)
-        .replace("{file}", &file_str)
-        .replace("{git_root}", &git_root_str)
-        .replace("{branch}", &branch_str)
-        .replace("{pane_id}", &shell_escape(pane_id))
-        .replace("{tab_id}", &shell_escape(tab_id))
-        .replace("{workspace_id}", &shell_escape(workspace_id))
-        .replace("{agent_status}", &shell_escape(agent_status))
-        .replace("{line}", &line_str)
+    let pane_id_esc = shell_escape(pane_id);
+    let tab_id_esc = shell_escape(tab_id);
+    let workspace_id_esc = shell_escape(workspace_id);
+    let agent_status_esc = shell_escape(agent_status);
+
+    let expanded = expand_env_vars(template);
+    let mut out = String::with_capacity(expanded.len());
+    let mut rest = expanded.as_str();
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('}') {
+            let key = &after_open[..close];
+            let replacement = match key {
+                "path" => Some(path_str.as_str()),
+                "dir" | "cwd" => Some(dir_str.as_str()),
+                "file" => Some(file_str.as_str()),
+                "git_root" => Some(git_root_str.as_str()),
+                "branch" => Some(branch_str.as_str()),
+                "pane_id" => Some(pane_id_esc.as_str()),
+                "tab_id" => Some(tab_id_esc.as_str()),
+                "workspace_id" => Some(workspace_id_esc.as_str()),
+                "agent_status" => Some(agent_status_esc.as_str()),
+                "line" => Some(line_str.as_str()),
+                _ => None,
+            };
+            if let Some(val) = replacement {
+                out.push_str(val);
+            } else {
+                out.push('{');
+                out.push_str(key);
+                out.push('}');
+            }
+            rest = &after_open[close + 1..];
+        } else {
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Launch `cmd` in `cwd` using the specified [`LaunchTarget`].
@@ -1449,13 +1499,7 @@ pub fn create_pane_for_launch(ctx: &AppContext, cwd: &Path) -> Result<String> {
             let before: HashSet<String> = ctx
                 .client
                 .session_snapshot()
-                .map(|s| {
-                    s.panes
-                        .into_iter()
-                        .chain(s.agents)
-                        .map(|p| p.pane_id)
-                        .collect()
-                })
+                .map(|s| s.all_panes().map(|p| p.pane_id.clone()).collect())
                 .unwrap_or_default();
 
             let mut parts = ctx.config.layout.tilish_action.splitn(2, '.');
@@ -1465,15 +1509,16 @@ pub fn create_pane_for_launch(ctx: &AppContext, cwd: &Path) -> Result<String> {
                 && let Ok(snap) = ctx.client.session_snapshot()
             {
                 if let Some(new_id) = snap
-                    .panes
-                    .iter()
-                    .chain(snap.agents.iter())
+                    .all_panes()
                     .map(|p| &p.pane_id)
                     .find(|id| !before.contains(*id))
                 {
                     return Ok(new_id.clone());
                 }
-                if let Some(fid) = snap.focused_pane_id {
+                if let Some(fid) = snap.focused_pane_id
+                    && !before.contains(&fid)
+                    && Some(&fid) != ctx.caller_pane_id.as_ref()
+                {
                     return Ok(fid);
                 }
             }
@@ -1609,9 +1654,12 @@ fn dir_path(item: &LauncherItem, fallback: &Path) -> Option<std::path::PathBuf> 
         ItemPayload::Tab { cwd, .. } => Some(cwd.clone().unwrap_or_else(|| fallback.to_path_buf())),
         ItemPayload::File { path, .. }
         | ItemPayload::GitFile { path, .. }
-        | ItemPayload::SearchMatch { path, .. } => {
-            Some(path.parent().unwrap_or(fallback).to_path_buf())
-        }
+        | ItemPayload::SearchMatch { path, .. } => Some(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(fallback)
+                .to_path_buf(),
+        ),
         _ => None,
     }
 }
@@ -1658,7 +1706,14 @@ pub fn spawn_agent_at(
         LaunchTarget::Tab => ctx
             .client
             .tab_create(workspace_id.or(ctx.caller_workspace_id.as_deref()), cwd)?,
-        LaunchTarget::Pane | LaunchTarget::Popup => create_pane_for_launch(ctx, cwd)?,
+        LaunchTarget::Pane | LaunchTarget::Popup => {
+            let pane = create_pane_for_launch(ctx, cwd)?;
+            if ctx.config.uses_tilish() && cwd != ctx.cwd {
+                let cd_cmd = format!("cd {}", shell_escape(&cwd.to_string_lossy()));
+                let _ = ctx.client.pane_run(&pane, &cd_cmd);
+            }
+            pane
+        }
     };
     ctx.client.agent_start(name, kind, &new_pane)
 }
@@ -1670,10 +1725,11 @@ pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> St
     let Some(ln) = line else {
         return format!("{editor} {escaped}");
     };
-    let bin = Path::new(editor)
+    let exe = editor.split_whitespace().next().unwrap_or(editor);
+    let bin = Path::new(exe)
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or(editor)
+        .unwrap_or(exe)
         .to_ascii_lowercase();
     if matches!(bin.as_str(), "vim" | "nvim" | "vi") {
         format!("{editor} +{ln} {escaped}")
@@ -1685,9 +1741,32 @@ pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> St
     }
 }
 
+fn target_label(target: LaunchTarget) -> &'static str {
+    match target {
+        LaunchTarget::Pane => "new pane",
+        LaunchTarget::Tab => "new tab",
+        LaunchTarget::Popup => "popup",
+    }
+}
+
+fn run_checked(cmd: &mut Command, label: &str) -> Result<()> {
+    let out = cmd.output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let msg = stderr.trim();
+        if msg.is_empty() {
+            return Err(anyhow!("{label} failed with status {}", out.status));
+        }
+        return Err(anyhow!("{label} failed: {msg}"));
+    }
+    Ok(())
+}
+
 fn shell_escape(s: &str) -> String {
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~' | ':'))
+    if !s.is_empty()
+        && !s.starts_with('~')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~' | ':'))
     {
         return s.to_string();
     }
@@ -1696,11 +1775,38 @@ fn shell_escape(s: &str) -> String {
 }
 
 fn expand_env_vars(s: &str) -> String {
-    if let Some(home) = std::env::var_os("HOME") {
-        s.replace("$HOME", &home.to_string_lossy())
-    } else {
-        s.to_string()
+    let Some(home) = std::env::var_os("HOME") else {
+        return s.to_string();
+    };
+    expand_home_var(s, &home.to_string_lossy())
+}
+
+fn expand_home_var(s: &str, home: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if s[i..].starts_with("${HOME}") {
+                out.push_str(home);
+                i += 7;
+                continue;
+            }
+            if s[i..].starts_with("$HOME") {
+                let next = bytes.get(i + 5).copied();
+                let is_ident = next.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+                if !is_ident {
+                    out.push_str(home);
+                    i += 5;
+                    continue;
+                }
+            }
+        }
+        let ch = s[i..].chars().next().unwrap_or_default();
+        out.push(ch);
+        i += ch.len_utf8();
     }
+    out
 }
 
 fn copy_to_clipboard(text: &str) {
@@ -1725,11 +1831,11 @@ fn copy_to_clipboard(text: &str) {
                 use std::io::Write;
                 let _ = stdin.write_all(text.as_bytes());
             }
-            let _ = child.wait();
-            return;
+            if child.wait().is_ok_and(|s| s.success()) {
+                return;
+            }
         }
     }
-    let _ = anyhow!("clipboard copy failed");
 }
 
 #[cfg(test)]
@@ -2180,5 +2286,59 @@ mod tests {
         assert!(pane_actions
             .iter()
             .any(|a| a.kind == ActionKind::PromptAgent));
+    }
+
+    #[test]
+    fn shell_escape_and_expand_home_handle_edge_cases() {
+        assert_eq!(shell_escape(""), "''");
+        assert_eq!(shell_escape("~backup"), "'~backup'");
+        assert_eq!(shell_escape("foo/bar~1"), "foo/bar~1");
+        assert_eq!(
+            expand_home_var("echo $HOME $HOMEBREW_PREFIX ${HOME}/bin", "/Users/alex"),
+            "echo /Users/alex $HOMEBREW_PREFIX /Users/alex/bin"
+        );
+    }
+
+    #[test]
+    fn editor_open_command_handles_editor_with_flags() {
+        assert_eq!(
+            editor_open_command("nvim -u NONE", Path::new("src/main.rs"), Some(42)),
+            "nvim -u NONE +42 src/main.rs"
+        );
+    }
+
+    #[test]
+    fn render_custom_command_does_not_double_substitute_placeholders() {
+        let mut ctx = test_ctx(false);
+        ctx.cwd = PathBuf::from("/repo");
+        let item = make_item(
+            ItemKind::File,
+            ItemPayload::File {
+                path: PathBuf::from("/repo/{dir}/a.rs"),
+                display_path: "{dir}/a.rs".into(),
+            },
+        );
+        let cmd = render_custom_command(&ctx, &item, "echo {path} {dir}", Path::new("/repo/{dir}"));
+        assert_eq!(cmd, "echo '/repo/{dir}/a.rs' '/repo/{dir}'");
+    }
+
+    #[test]
+    fn git_diff_expr_escapes_shell_metacharacters() {
+        let ctx = test_ctx(false);
+        let item = make_item(
+            ItemKind::GitDiffExpr,
+            ItemPayload::GitDiffExpr {
+                expr: "HEAD^..HEAD; rm -rf /".into(),
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        let out = execute_action(&ctx, &item, ActionKind::CompareWithHunkIn(LaunchTarget::Popup))
+            .unwrap();
+        assert_eq!(
+            out,
+            ExecOutcome::RunInCurrentTerminal(
+                "cd /repo && hunk diff 'HEAD^..HEAD;' rm -rf /".into()
+            )
+        );
     }
 }

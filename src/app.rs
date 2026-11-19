@@ -779,7 +779,9 @@ impl App {
                 }
                 // Quick action shortcuts
                 KeyCode::Char('e') => {
-                    self.run_quick_action(ActionKind::OpenEditorIn(LaunchTarget::Pane));
+                    self.run_quick_action(ActionKind::OpenEditorIn(
+                        self.ctx.config.launch.editor_target,
+                    ));
                     return;
                 }
                 KeyCode::Char('t') => {
@@ -1350,7 +1352,7 @@ impl App {
                 ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab)
             }
             (ActionKind::OpenEditorIn(_), ItemPayload::Dir { .. }) => {
-                ActionKind::OpenBrowserIn(LaunchTarget::Pane)
+                ActionKind::OpenBrowserIn(self.ctx.config.launch.browser_target)
             }
             (ActionKind::OpenEditorIn(_), ItemPayload::Command { .. }) => {
                 ActionKind::RunCommandInNewPane
