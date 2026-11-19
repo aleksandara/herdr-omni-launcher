@@ -485,6 +485,15 @@ impl App {
     }
 
     fn refilter(&mut self) {
+        // Remove any previous synthetic GitDiffExpr item before scoring so indices stay valid.
+        if self
+            .items
+            .last()
+            .is_some_and(|i| i.kind == ItemKind::GitDiffExpr)
+        {
+            Arc::make_mut(&mut self.items).pop();
+        }
+
         let (file_query_part, query_line) = if self.active_tab == TabId::Files {
             parse_file_line_query(&self.query)
         } else if self.active_tab == TabId::Search {
@@ -543,15 +552,6 @@ impl App {
 
         if query_active || self.active_tab != TabId::Agents {
             scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-        }
-
-        // Remove any previous synthetic GitDiffExpr item before re-evaluating.
-        if self
-            .items
-            .last()
-            .is_some_and(|i| i.kind == ItemKind::GitDiffExpr)
-        {
-            Arc::make_mut(&mut self.items).pop();
         }
 
         let mut visible: Vec<VisibleRow> = scored.into_iter().map(|(_, r)| r).collect();
@@ -1543,5 +1543,97 @@ mod tests {
             ("src/main.rs", Some(42))
         );
         assert_eq!(parse_file_line_query("src/main.rs"), ("src/main.rs", None));
+    }
+
+    fn test_app(initial_tab: TabId) -> App {
+        let (load_tx, load_rx) = mpsc::channel();
+        let (preview_tx, preview_rx) = mpsc::channel();
+        App {
+            ctx: AppContext {
+                cwd: PathBuf::from("/tmp"),
+                git_root: Some(PathBuf::from("/tmp")),
+                home_dir: PathBuf::from("/tmp"),
+                caller_pane_id: None,
+                caller_workspace_id: None,
+                is_agent_pane: false,
+                client: crate::herdr::HerdrClient::from_env(),
+                config: crate::config::LauncherConfig::default(),
+                query_line: None,
+            },
+            theme: Theme::from_name("herdr-dark"),
+            fuzzy: FuzzyEngine::new(),
+            mru: MruStore::default(),
+            active_tab: initial_tab,
+            file_mode: FileSubMode::Files,
+            git_mode: GitSubMode::All,
+            scope_filter: ScopeFilter::None,
+            query: String::new(),
+            items: Arc::new(Vec::new()),
+            visible: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            collapsed_keys: HashSet::new(),
+            marked_ids: HashSet::new(),
+            cache: HashMap::new(),
+            loading_key: None,
+            pending_search_at: None,
+            load_tx,
+            load_rx,
+            show_preview: false,
+            preview: PreviewContent::default(),
+            preview_scroll: None,
+            preview_gen: 0,
+            preview_cache: HashMap::new(),
+            preview_tx,
+            preview_rx,
+            actions_open: false,
+            action_query: String::new(),
+            all_actions: Vec::new(),
+            filtered_actions: Vec::new(),
+            action_selected: 0,
+            status_message: None,
+            rename_state: None,
+            close_confirm: None,
+            input_modal: None,
+            last_refresh: Instant::now(),
+            regions: UiRegions::default(),
+            needs_redraw: true,
+            should_quit: false,
+            pending_terminal_cmd: None,
+        }
+    }
+
+    #[test]
+    fn git_diff_expr_refilter_does_not_duplicate_or_oob() {
+        let mut app = test_app(TabId::Git);
+        app.items = Arc::new(vec![dummy_agent("main", false, StatusTone::Idle)]);
+
+        // Typing a git diff expression adds exactly one GitDiffExpr row.
+        app.query = "HEAD..main".to_string();
+        app.refilter();
+        let diff_rows = app
+            .visible
+            .iter()
+            .filter(|r| app.items[r.item_idx].kind == ItemKind::GitDiffExpr)
+            .count();
+        assert_eq!(diff_rows, 1);
+
+        // Updating the query replaces it rather than duplicating.
+        app.query = "HEAD~2..main".to_string();
+        app.refilter();
+        let diff_rows = app
+            .visible
+            .iter()
+            .filter(|r| app.items[r.item_idx].kind == ItemKind::GitDiffExpr)
+            .count();
+        assert_eq!(diff_rows, 1);
+
+        // Clearing the query removes the synthetic item and leaves all visible indices in bounds.
+        app.query.clear();
+        app.refilter();
+        for row in &app.visible {
+            assert!(row.item_idx < app.items.len());
+            assert_ne!(app.items[row.item_idx].kind, ItemKind::GitDiffExpr);
+        }
     }
 }
