@@ -545,6 +545,11 @@ impl App {
         self.ctx.query_line = query_line;
         let compiled = FuzzyEngine::compile(file_query_part);
         let query_active = compiled.is_some();
+        let now = if self.ctx.config.features.mru_ranking {
+            MruStore::now_secs()
+        } else {
+            0
+        };
         let mut scored: Vec<(i64, VisibleRow)> = Vec::new();
 
         for (idx, item) in self.items.iter().enumerate() {
@@ -567,7 +572,7 @@ impl App {
                     .score_compiled(compiled.as_ref(), &item.title, &item.search_extra)
             {
                 let mru_boost = if self.ctx.config.features.mru_ranking {
-                    i64::from(self.mru.boost(&item.id))
+                    i64::from(self.mru.boost_at(&item.id, now))
                 } else {
                     0
                 };

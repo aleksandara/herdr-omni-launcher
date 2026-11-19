@@ -54,10 +54,9 @@ impl MruStore {
         self.save();
     }
 
-    /// Compute frecency score boost for `id`.
     #[must_use]
-    pub fn boost(&self, id: &str) -> i32 {
-        self.boost_at(id, now_secs())
+    pub fn now_secs() -> u64 {
+        now_secs()
     }
 
     #[must_use]
@@ -100,7 +99,16 @@ impl MruStore {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string(&self) {
-            let _ = std::fs::write(path, json);
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("mru.json");
+            let tmp_path = path.with_file_name(format!("{file_name}.tmp.{}", std::process::id()));
+            if std::fs::write(&tmp_path, json).is_ok()
+                && std::fs::rename(&tmp_path, path).is_err()
+            {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
         }
     }
 }
