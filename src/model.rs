@@ -219,6 +219,24 @@ impl FileSubMode {
             .filter(|m| m.is_enabled(cfg))
             .collect()
     }
+
+    #[must_use]
+    pub fn next_enabled(self, cfg: &LauncherConfig) -> Self {
+        let mut cur = self.next();
+        while !cur.is_enabled(cfg) && cur != self {
+            cur = cur.next();
+        }
+        cur
+    }
+
+    #[must_use]
+    pub fn prev_enabled(self, cfg: &LauncherConfig) -> Self {
+        let mut cur = self.prev();
+        while !cur.is_enabled(cfg) && cur != self {
+            cur = cur.prev();
+        }
+        cur
+    }
 }
 
 /// Sub-bar modes for the `Git` tab.

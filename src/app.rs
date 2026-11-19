@@ -47,6 +47,7 @@ struct LoadResult {
     key: CacheKey,
     items: Arc<Vec<LauncherItem>>,
     is_live_refresh: bool,
+    search_gen: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +92,7 @@ pub struct App {
     cache: HashMap<CacheKey, Arc<Vec<LauncherItem>>>,
     loading_key: Option<CacheKey>,
     pending_search_at: Option<Instant>,
+    search_gen: u64,
     load_tx: Sender<LoadResult>,
     load_rx: Receiver<LoadResult>,
 
@@ -162,13 +164,27 @@ impl App {
         let (load_tx, load_rx) = mpsc::channel();
         let (preview_tx, preview_rx) = mpsc::channel();
 
+        let active_tab = if initial_tab.is_enabled(&ctx.config) {
+            initial_tab
+        } else {
+            TabId::enabled_tabs(&ctx.config)
+                .into_iter()
+                .next()
+                .unwrap_or(TabId::All)
+        };
+        let file_mode = if initial_file_mode.is_enabled(&ctx.config) {
+            initial_file_mode
+        } else {
+            FileSubMode::Files
+        };
+
         let mut app = Self {
             ctx,
             theme,
             fuzzy: FuzzyEngine::new(),
             mru: MruStore::load_default(),
-            active_tab: initial_tab,
-            file_mode: initial_file_mode,
+            active_tab,
+            file_mode,
             git_mode: GitSubMode::All,
             scope_filter: ScopeFilter::None,
             query: String::new(),
@@ -181,6 +197,7 @@ impl App {
             cache: HashMap::new(),
             loading_key: None,
             pending_search_at: None,
+            search_gen: 0,
             load_tx,
             load_rx,
             show_preview,
@@ -210,7 +227,17 @@ impl App {
     }
 
     pub fn run(&mut self) -> Result<()> {
+        struct TerminalGuard;
+        impl Drop for TerminalGuard {
+            fn drop(&mut self) {
+                let _ = disable_raw_mode();
+                let mut out = io::stdout();
+                let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture);
+            }
+        }
+
         enable_raw_mode()?;
+        let guard = TerminalGuard;
         let mut stdout = io::stdout();
         execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
         let backend = CrosstermBackend::new(stdout);
@@ -219,13 +246,9 @@ impl App {
 
         let res = self.event_loop(&mut terminal);
 
-        disable_raw_mode()?;
-        execute!(
-            terminal.backend_mut(),
-            LeaveAlternateScreen,
-            DisableMouseCapture
-        )?;
-        terminal.show_cursor()?;
+        let _ = terminal.show_cursor();
+        drop(terminal);
+        drop(guard);
 
         if let Some(cmd) = self.pending_terminal_cmd.take() {
             let _ = std::process::Command::new("sh")
@@ -309,6 +332,9 @@ impl App {
 
     fn drain_background(&mut self) {
         while let Ok(res) = self.load_rx.try_recv() {
+            if res.key == CacheKey::Search && res.search_gen != Some(self.search_gen) {
+                continue;
+            }
             let is_current = res.key == self.current_cache_key();
             if self.loading_key == Some(res.key) {
                 self.loading_key = None;
@@ -398,6 +424,7 @@ impl App {
                 key,
                 items,
                 is_live_refresh: false,
+                search_gen: None,
             });
         });
     }
@@ -408,6 +435,7 @@ impl App {
             || self.actions_open
             || self.rename_state.is_some()
             || self.close_confirm.is_some()
+            || self.input_modal.is_some()
             || self.last_refresh.elapsed() < Duration::from_millis(1500)
         {
             return;
@@ -426,11 +454,16 @@ impl App {
                 key,
                 items,
                 is_live_refresh: true,
+                search_gen: None,
             });
         });
     }
 
     fn maybe_fire_debounced_search(&mut self) {
+        if self.active_tab != TabId::Search {
+            self.pending_search_at = None;
+            return;
+        }
         if let Some(at) = self.pending_search_at
             && at.elapsed() >= Duration::from_millis(80)
         {
@@ -456,6 +489,8 @@ impl App {
     }
 
     fn spawn_search_load(&mut self) {
+        self.search_gen = self.search_gen.wrapping_add(1);
+        let generation = self.search_gen;
         if self.query.trim().len() < 2 {
             self.items = Arc::new(Vec::new());
             self.visible.clear();
@@ -480,6 +515,7 @@ impl App {
                 key: CacheKey::Search,
                 items,
                 is_live_refresh: false,
+                search_gen: Some(generation),
             });
         });
     }
@@ -704,8 +740,13 @@ impl App {
                 }
                 KeyCode::Char('u') => {
                     self.query.clear();
-                    self.refilter();
-                    self.trigger_preview();
+                    if self.active_tab == TabId::Search {
+                        self.pending_search_at = None;
+                        self.spawn_search_load();
+                    } else {
+                        self.refilter();
+                        self.trigger_preview();
+                    }
                     return;
                 }
                 KeyCode::Char('j' | 'n') => {
@@ -800,7 +841,11 @@ impl App {
                 self.refilter();
                 self.trigger_preview();
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 if self.query.is_empty()
                     && self.scope_filter == ScopeFilter::None
                     && let Some(scope) = ScopeFilter::from_sigil(self.active_tab, c)
@@ -823,9 +868,19 @@ impl App {
     }
 
     fn handle_actions_key(&mut self, key: KeyEvent) {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('k') {
-            self.actions_open = false;
-            return;
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('k') => {
+                    self.actions_open = false;
+                    return;
+                }
+                KeyCode::Char('c') => {
+                    self.actions_open = false;
+                    self.should_quit = true;
+                    return;
+                }
+                _ => return,
+            }
         }
         match key.code {
             KeyCode::Esc => self.actions_open = false,
@@ -844,7 +899,11 @@ impl App {
             KeyCode::Backspace if self.action_query.pop().is_some() => {
                 self.filter_actions();
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 self.action_query.push(c);
                 self.filter_actions();
             }
@@ -853,26 +912,38 @@ impl App {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.input_modal.is_some()
+            || self.rename_state.is_some()
+            || self.close_confirm.is_some()
+        {
+            return;
+        }
         let col = mouse.column;
         let row = mouse.row;
 
         match mouse.kind {
             MouseEventKind::ScrollUp => {
-                if rect_contains(self.regions.preview_area, col, row) {
+                if self.actions_open {
+                    self.action_selected = self.action_selected.saturating_sub(1);
+                } else if rect_contains(self.regions.preview_area, col, row) {
                     self.scroll_preview(-3);
                 } else {
                     self.move_selection(-3);
                 }
             }
             MouseEventKind::ScrollDown => {
-                if rect_contains(self.regions.preview_area, col, row) {
+                if self.actions_open {
+                    if self.action_selected + 1 < self.filtered_actions.len() {
+                        self.action_selected += 1;
+                    }
+                } else if rect_contains(self.regions.preview_area, col, row) {
                     self.scroll_preview(3);
                 } else {
                     self.move_selection(3);
                 }
             }
             MouseEventKind::Down(MouseButton::Right)
-                if rect_contains(self.regions.list_area, col, row) =>
+                if !self.actions_open && rect_contains(self.regions.list_area, col, row) =>
             {
                 let idx =
                     self.regions.list_scroll_offset + (row - self.regions.list_area.y) as usize;
@@ -943,9 +1014,10 @@ impl App {
     }
 
     fn switch_tab(&mut self, tab: TabId) {
-        if self.active_tab == tab {
+        if self.active_tab == tab || !tab.is_enabled(&self.ctx.config) {
             return;
         }
+        self.pending_search_at = None;
         self.active_tab = tab;
         self.actions_open = false;
         self.scope_filter = ScopeFilter::None;
@@ -964,7 +1036,7 @@ impl App {
     }
 
     fn switch_file_mode(&mut self, mode: FileSubMode) {
-        if self.file_mode == mode {
+        if self.file_mode == mode || !mode.is_enabled(&self.ctx.config) {
             return;
         }
         self.file_mode = mode;
@@ -990,7 +1062,7 @@ impl App {
                     self.refilter();
                 }
             }
-            TabId::Files => self.switch_file_mode(self.file_mode.prev()),
+            TabId::Files => self.switch_file_mode(self.file_mode.prev_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.prev()),
             _ => {}
         }
@@ -1007,7 +1079,7 @@ impl App {
                     self.refilter();
                 }
             }
-            TabId::Files => self.switch_file_mode(self.file_mode.next()),
+            TabId::Files => self.switch_file_mode(self.file_mode.next_enabled(&self.ctx.config)),
             TabId::Git => self.switch_git_mode(self.git_mode.next()),
             _ => {}
         }
@@ -1190,7 +1262,14 @@ impl App {
                     input.pop();
                 }
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.input_modal = None;
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 if let Some(
                     InputModal::AgentPrompt { input, .. } | InputModal::SpawnAgent { input, .. },
                 ) = &mut self.input_modal
@@ -1392,7 +1471,12 @@ impl App {
                 ren.input.pop();
                 self.rename_state = Some(ren);
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {}
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 ren.input.push(c);
                 self.rename_state = Some(ren);
             }
@@ -1573,6 +1657,7 @@ mod tests {
             cache: HashMap::new(),
             loading_key: None,
             pending_search_at: None,
+            search_gen: 0,
             load_tx,
             load_rx,
             show_preview: false,
@@ -1631,5 +1716,89 @@ mod tests {
             assert!(row.item_idx < app.items.len());
             assert_ne!(app.items[row.item_idx].kind, ItemKind::GitDiffExpr);
         }
+    }
+
+    #[test]
+    fn stale_search_results_are_dropped_by_generation() {
+        let mut app = test_app(TabId::Search);
+        app.search_gen = 5;
+        let stale = LoadResult {
+            key: CacheKey::Search,
+            items: Arc::new(vec![dummy_agent("stale", false, StatusTone::Idle)]),
+            is_live_refresh: false,
+            search_gen: Some(4),
+        };
+        app.load_tx.send(stale).unwrap();
+        app.drain_background();
+        assert!(app.items.is_empty());
+
+        let fresh = LoadResult {
+            key: CacheKey::Search,
+            items: Arc::new(vec![dummy_agent("fresh", false, StatusTone::Idle)]),
+            is_live_refresh: false,
+            search_gen: Some(5),
+        };
+        app.load_tx.send(fresh).unwrap();
+        app.drain_background();
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].id, "fresh");
+    }
+
+    #[test]
+    fn ctrl_u_on_search_clears_items_and_tab_switch_cancels_debounce() {
+        let mut app = test_app(TabId::Search);
+        app.query = "needle".to_string();
+        app.items = Arc::new(vec![dummy_agent("needle_hit", false, StatusTone::Idle)]);
+        app.refilter();
+        assert_eq!(app.visible.len(), 1);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(app.query.is_empty());
+        assert!(app.items.is_empty());
+        assert!(app.visible.is_empty());
+
+        // Pending search debounce is cleared on tab switch.
+        app.pending_search_at = Instant::now().checked_sub(Duration::from_secs(1));
+        app.cache.insert(CacheKey::Git(GitSubMode::All), Arc::new(vec![dummy_agent("g1", false, StatusTone::Idle)]));
+        app.switch_tab(TabId::Git);
+        assert!(app.pending_search_at.is_none());
+        app.maybe_fire_debounced_search();
+        assert_eq!(app.items.len(), 1);
+    }
+
+    #[test]
+    fn unhandled_ctrl_alt_keys_do_not_leak_and_disabled_tabs_are_blocked() {
+        let mut app = test_app(TabId::Git);
+        app.ctx.config.features.ripgrep_search = false;
+        app.ctx.config.features.zoxide = false;
+
+        // Disabled tab cannot be switched to.
+        app.switch_tab(TabId::Search);
+        assert_eq!(app.active_tab, TabId::Git);
+
+        // Disabled file mode cannot be switched to.
+        app.switch_file_mode(FileSubMode::Zoxide);
+        assert_eq!(app.file_mode, FileSubMode::Files);
+
+        // Unhandled Ctrl+l / Alt+b must not insert characters into query.
+        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert!(app.query.is_empty());
+
+        // Mouse clicks while input_modal is open do nothing.
+        app.input_modal = Some(InputModal::AgentPrompt {
+            title: "Prompt".into(),
+            hint: "Hint".into(),
+            pane_ids: vec!["p1".into()],
+            input: String::new(),
+        });
+        app.regions.tabs.push((ratatui::layout::Rect::new(0, 0, 10, 1), TabId::All));
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 2,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.active_tab, TabId::Git);
     }
 }
