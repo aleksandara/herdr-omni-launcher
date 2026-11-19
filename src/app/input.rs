@@ -51,6 +51,10 @@ impl App {
 
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
+                KeyCode::Enter => {
+                    self.run_specific_action(ActionKind::PivotCwd);
+                    return;
+                }
                 KeyCode::Char(' ') => {
                     self.toggle_mark_and_advance(1);
                     return;

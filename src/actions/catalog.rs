@@ -61,6 +61,13 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                     is_default: true,
                 },
                 ActionEntry {
+                    kind: ActionKind::PivotCwd,
+                    label: "Browse directory in launcher".into(),
+                    shortcut: "Ctrl+Enter",
+                    icon: "📂",
+                    is_default: false,
+                },
+                ActionEntry {
                     kind: ActionKind::CreateTabInDir,
                     label: "Create new tab in directory".into(),
                     shortcut: "Ctrl+T",
@@ -638,6 +645,13 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 shortcut: "Enter",
                 icon: "",
                 is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PivotCwd,
+                label: "Browse worktree in launcher".into(),
+                shortcut: "Ctrl+Enter",
+                icon: "",
+                is_default: false,
             },
             ActionEntry {
                 kind: ActionKind::CreateTabInDir,

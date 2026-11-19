@@ -244,3 +244,18 @@ use std::path::PathBuf;
         });
         assert_eq!(app.active_tab, TabId::Git);
     }
+
+    #[test]
+    fn pivot_cwd_switches_context_clears_cache_and_opens_files() {
+        let mut app = test_app(TabId::All);
+        app.query = "old".to_string();
+        app.cache.insert(CacheKey::All, Arc::new(Vec::new()));
+        let target = std::env::temp_dir();
+        app.pivot_cwd(&target);
+        assert_eq!(app.ctx.cwd, target);
+        assert!(app.query.is_empty());
+        assert!(app.cache.is_empty());
+        assert_eq!(app.active_tab, TabId::Files);
+        assert_eq!(app.file_mode, FileSubMode::Files);
+        assert!(app.status_message.as_deref().unwrap_or("").contains("Browsing "));
+    }

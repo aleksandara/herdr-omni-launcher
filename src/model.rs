@@ -564,6 +564,7 @@ pub enum ActionKind {
     NewPaneInDir,
     SplitPaneRightInDir,
     SplitPaneDownInDir,
+    PivotCwd,
     CopyPath,
 
     // Agents / Herdr hierarchy actions
@@ -739,7 +740,8 @@ impl AppContext {
     }
 }
 
-fn find_git_root(dir: &std::path::Path) -> Option<PathBuf> {
+#[must_use]
+pub fn find_git_root(dir: &std::path::Path) -> Option<PathBuf> {
     let mut cur = Some(dir);
     while let Some(d) = cur {
         if d.join(".git").exists() {

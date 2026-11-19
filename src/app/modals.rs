@@ -125,6 +125,9 @@ impl App {
                         self.cache.remove(&self.current_cache_key());
                         self.activate_current_tab();
                     }
+                    Ok(ExecOutcome::PivotCwd(dir)) => {
+                        self.pivot_cwd(&dir);
+                    }
                     Err(err) => {
                         self.status_message = Some(format!("Error: {err}"));
                     }
@@ -371,6 +374,9 @@ impl App {
             Ok(ExecOutcome::StayOpen) => {
                 self.cache.remove(&self.current_cache_key());
                 self.activate_current_tab();
+            }
+            Ok(ExecOutcome::PivotCwd(dir)) => {
+                self.pivot_cwd(&dir);
             }
             Err(err) => {
                 self.status_message = Some(format!("Error: {err}"));

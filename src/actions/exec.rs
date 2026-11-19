@@ -18,6 +18,7 @@ pub enum ExecOutcome {
     CloseLauncher,
     StayOpen,
     RunInCurrentTerminal(String),
+    PivotCwd(std::path::PathBuf),
 }
 
 /// Execute `action` on `item`.
@@ -103,6 +104,14 @@ pub fn execute_action(
                     .pane_split(ctx.caller_pane_id.as_deref(), "down", &dir)?;
             }
             Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::PivotCwd => {
+            if let Some(dir) = dir_path(item, &ctx.cwd)
+                && dir.is_dir()
+            {
+                return Ok(ExecOutcome::PivotCwd(dir));
+            }
+            Ok(ExecOutcome::StayOpen)
         }
         ActionKind::CopyPath => {
             if let Some(p) = file_or_dir_path(item) {

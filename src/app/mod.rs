@@ -640,6 +640,23 @@ impl App {
         });
     }
 
+    pub(super) fn pivot_cwd(&mut self, dir: &std::path::Path) {
+        self.ctx.cwd = dir.to_path_buf();
+        self.ctx.git_root = crate::model::find_git_root(dir);
+        self.cache.clear();
+        self.preview_cache.clear();
+        self.query.clear();
+        self.marked_ids.clear();
+        self.scope_filter = ScopeFilter::None;
+        self.pending_search_at = None;
+        self.status_message = Some(format!("Browsing {}", dir.display()));
+        if !matches!(self.active_tab, TabId::Git | TabId::Search) {
+            self.active_tab = TabId::Files;
+            self.file_mode = FileSubMode::Files;
+        }
+        self.activate_current_tab();
+    }
+
     fn selected_item(&self) -> Option<&LauncherItem> {
         self.visible
             .get(self.selected)
