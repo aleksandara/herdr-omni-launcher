@@ -10,7 +10,7 @@ A fast, extensible, keyboard- and mouse-driven omni-launcher plugin for [Herdr](
 
 - **Up to 10 Dedicated Tabs** (`Tab` / `Shift+Tab`, `Alt+1..9` / `Alt+0`, or mouse click):
   - **All** — Unified fuzzy search across commands, tasks, snippets, agents, listening ports, projects, files, git status/branches, and frecency-ranked items.
-  - **Commands** — Auto-discovers project tasks (`package.json`, `Makefile`, `justfile`, `Cargo.toml`), saved `[[snippets]]`, Herdr internal keybinding actions, user `[[keys.command]]` entries, and installed plugin actions.
+  - **Commands** — Auto-discovers project tasks (`mise.toml`/`mise-tasks/`, `package.json`, `Makefile`, `justfile`, `Cargo.toml`), saved `[[snippets]]`, Herdr internal keybinding actions, user `[[keys.command]]` entries, and installed plugin actions.
   - **Agents** — Indented `Workspace` → `Tab` → `Pane/Agent` tree with live 1.5s auto-refresh, status glyphs (`◉`, `◐`, `●`, `✓`), vendor-colored icons, cleaned task titles, quick blocked-agent triage (`Alt+A` approve, `Alt+D` deny, `Alt+N` next blocked, `Ctrl+M` prompt/broadcast), `Ctrl+R` inline rename, and close confirmation.
   - **Files** — Sub-bar modes for `Files (^f)`, `Dirs (^d)`, `Git Root (^g)`, `Zoxide (^x)` (including declarative `[[projects]]`), `Home (^o)`, and `All (^a)`, with `@` prefixing for AI agent panes and `Ctrl+Enter` to pivot the launcher into any directory in-place.
   - **Search** — Live full-text code search powered by `rg` (with a pure-Rust fallback), `-- <glob>` / `-g <glob>` filters, `%` pane scrollback grep, and `%` / `%refs` URL & `file:line` reference extraction.

@@ -1,6 +1,7 @@
-//! Project task runner auto-discovery (`package.json`, `Makefile`, `justfile`, `Cargo.toml`).
+//! Project task runner auto-discovery (`package.json`, `Makefile`, `justfile`, `mise.toml` / `mise-tasks/`, `Cargo.toml`).
 
 use crate::model::{AppContext, ItemKind, ItemPayload, LauncherItem, StatusTone};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Discover runnable project tasks in `ctx.git_root` (falling back to `ctx.cwd`).
@@ -8,6 +9,7 @@ use std::path::Path;
 pub fn load_project_tasks(ctx: &AppContext) -> Vec<LauncherItem> {
     let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
     let mut items = Vec::new();
+    load_mise_tasks(root, &mut items);
     load_package_json_tasks(root, &mut items);
     load_makefile_tasks(root, &mut items);
     load_justfile_tasks(root, &mut items);
@@ -261,6 +263,175 @@ pub fn parse_cargo_tasks(raw: &str, items: &mut Vec<LauncherItem>) {
     }
 }
 
+fn load_mise_tasks(root: &Path, items: &mut Vec<LauncherItem>) {
+    let mut seen: HashSet<String> = HashSet::new();
+
+    // 1. TOML config files (most-specific local overrides first)
+    for rel in [
+        "mise.local.toml",
+        ".mise.local.toml",
+        "mise.toml",
+        ".mise.toml",
+        "mise/config.toml",
+        ".mise/config.toml",
+        ".config/mise.toml",
+        ".config/mise/config.toml",
+    ] {
+        let path = root.join(rel);
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            parse_mise_toml_tasks(&raw, &mut seen, items);
+        }
+    }
+
+    // 2. File tasks in mise-tasks/, .mise/tasks/, mise/tasks/, .config/mise/tasks/
+    for dir_rel in ["mise-tasks", ".mise/tasks", "mise/tasks", ".config/mise/tasks"] {
+        let dir = root.join(dir_rel);
+        if dir.is_dir() {
+            load_mise_file_tasks(&dir, &dir, &mut seen, items);
+        }
+    }
+}
+
+pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut Vec<LauncherItem>) {
+    let Ok(table) = toml::from_str::<toml::Table>(raw) else {
+        return;
+    };
+    let Some(tasks) = table.get("tasks").and_then(toml::Value::as_table) else {
+        return;
+    };
+    for (name, val) in tasks {
+        if name.starts_with('_') || !seen.insert(name.clone()) {
+            continue;
+        }
+        match val {
+            toml::Value::String(cmd) => {
+                items.push(make_task_item(
+                    "mise",
+                    name,
+                    format!("mise run {name}"),
+                    cmd.clone(),
+                    "🔧",
+                ));
+            }
+            toml::Value::Array(arr) => {
+                let cmds: Vec<&str> = arr.iter().filter_map(toml::Value::as_str).collect();
+                let body = cmds.join("\n");
+                items.push(make_task_item(
+                    "mise",
+                    name,
+                    format!("mise run {name}"),
+                    if body.is_empty() {
+                        format!("mise run {name}")
+                    } else {
+                        body
+                    },
+                    "🔧",
+                ));
+            }
+            toml::Value::Table(tbl) => {
+                if tbl.get("hide").and_then(toml::Value::as_bool).unwrap_or(false) {
+                    continue;
+                }
+                let desc = tbl
+                    .get("description")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let run_body = match tbl.get("run") {
+                    Some(toml::Value::String(s)) => s.clone(),
+                    Some(toml::Value::Array(arr)) => arr
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => String::new(),
+                };
+                let body = match (desc.is_empty(), run_body.is_empty()) {
+                    (false, false) => format!("{desc}\n\n{run_body}"),
+                    (false, true) => desc.to_string(),
+                    (true, false) => run_body,
+                    (true, true) => format!("mise run {name}"),
+                };
+                items.push(make_task_item(
+                    "mise",
+                    name,
+                    format!("mise run {name}"),
+                    body,
+                    "🔧",
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn load_mise_file_tasks(
+    base: &Path,
+    dir: &Path,
+    seen: &mut HashSet<String>,
+    items: &mut Vec<LauncherItem>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            load_mise_file_tasks(base, &path, seen, items);
+            continue;
+        }
+        let Ok(rel) = path.strip_prefix(base) else {
+            continue;
+        };
+        let task_name = rel
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect::<Vec<_>>()
+            .join(":");
+        if task_name.is_empty() || !seen.insert(task_name.clone()) {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        let desc = extract_mise_header_desc(&raw);
+        let body = if let Some(d) = desc {
+            format!("{d}\n\n{raw}")
+        } else if raw.trim().is_empty() {
+            format!("mise run {task_name}")
+        } else {
+            raw
+        };
+        items.push(make_task_item(
+            "mise",
+            &task_name,
+            format!("mise run {task_name}"),
+            body,
+            "🔧",
+        ));
+    }
+}
+
+fn extract_mise_header_desc(raw: &str) -> Option<String> {
+    for line in raw.lines().take(20) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("#MISE")
+            .or_else(|| trimmed.strip_prefix("# mise"))
+            && let Some((_, val)) = rest.split_once("description")
+            && let Some((_, after_eq)) = val.split_once('=')
+        {
+            let clean = after_eq.trim().trim_matches(['"', '\'']);
+            if !clean.is_empty() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +494,47 @@ name = "worker"
         parse_cargo_tasks(raw, &mut items);
         assert!(items.iter().any(|i| i.title == "cargo: test"));
         assert!(items.iter().any(|i| i.title == "cargo: run worker"));
+    }
+
+    #[test]
+    fn parses_mise_toml_and_file_tasks() {
+        let raw = r#"
+[tasks]
+build = "cargo build --release"
+ci = ["cargo clippy", "cargo test"]
+_private = "echo hidden"
+
+[tasks.dev]
+description = "Run dev server"
+run = "npm run dev"
+
+[tasks.secret]
+run = "echo nope"
+hide = true
+"#;
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        parse_mise_toml_tasks(raw, &mut seen, &mut items);
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().any(|i| i.title == "mise: build" && i.subtitle == "cargo build --release"));
+        assert!(items.iter().any(|i| i.title == "mise: ci"));
+        assert!(items.iter().any(|i| i.title == "mise: dev" && i.subtitle == "Run dev server"));
+        assert!(!items.iter().any(|i| i.title.contains("_private") || i.title.contains("secret")));
+
+        // Verify file tasks in nested mise-tasks/db/migrate -> `db:migrate`
+        let tmp = std::env::temp_dir().join(format!("herdr-mise-test-{}", std::process::id()));
+        let task_dir = tmp.join("mise-tasks/db");
+        let _ = std::fs::create_dir_all(&task_dir);
+        std::fs::write(
+            task_dir.join("migrate"),
+            "#!/usr/bin/env bash\n#MISE description=\"Run DB migrations\"\nsqlx migrate run\n",
+        )
+        .unwrap();
+        let mut file_items = Vec::new();
+        load_mise_tasks(&tmp, &mut file_items);
+        assert_eq!(file_items.len(), 1);
+        assert_eq!(file_items[0].title, "mise: db:migrate");
+        assert_eq!(file_items[0].subtitle, "Run DB migrations");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
