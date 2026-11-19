@@ -28,6 +28,21 @@ pub struct Snapshot {
     pub focused_pane_id: Option<String>,
 }
 
+impl Snapshot {
+    /// Iterate over all panes across top-level `panes`, `agents`, `tabs`, and `workspaces`.
+    pub fn all_panes(&self) -> impl Iterator<Item = &PaneInfo> {
+        self.panes
+            .iter()
+            .chain(self.agents.iter())
+            .chain(self.tabs.iter().flat_map(|t| t.panes.iter()))
+            .chain(
+                self.workspaces
+                    .iter()
+                    .flat_map(|w| w.tabs.iter().flat_map(|t| t.panes.iter())),
+            )
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceInfo {
@@ -310,8 +325,7 @@ impl HerdrClient {
     pub fn session_snapshot(&self) -> Result<Snapshot> {
         let val = self.call("session.snapshot", json!({}), &["api", "snapshot"])?;
         let inner = val.get("snapshot").cloned().unwrap_or(val);
-        let snap: Snapshot = serde_json::from_value(inner).unwrap_or_default();
-        Ok(snap)
+        serde_json::from_value(inner).context("parse herdr session snapshot")
     }
 
     /// Resolve the originating pane ID and its current working directory via fast socket snapshot.
@@ -322,11 +336,7 @@ impl HerdrClient {
                 .as_deref()
                 .or(snap.focused_pane_id.as_deref());
             if let Some(pid) = target_id
-                && let Some(pane) = snap
-                    .panes
-                    .iter()
-                    .chain(snap.agents.iter())
-                    .find(|p| p.pane_id == pid)
+                && let Some(pane) = snap.all_panes().find(|p| p.pane_id == pid)
             {
                 let cwd = if !pane.foreground_cwd.is_empty()
                     && Path::new(&pane.foreground_cwd).is_dir()
@@ -350,18 +360,6 @@ impl HerdrClient {
     }
 
     pub fn is_pane_running_agent(&self, pane_id: &str) -> bool {
-        const AGENTS: &[&str] = &[
-            "claude",
-            "codex",
-            "gemini",
-            "omp",
-            "antigravity",
-            "opencode",
-            "kilo",
-            "cursor",
-            "copilot",
-            "aider",
-        ];
         let Ok(val) = self.call(
             "pane.process_info",
             json!({ "pane_id": pane_id }),
@@ -369,8 +367,7 @@ impl HerdrClient {
         ) else {
             return false;
         };
-        let s = val.to_string().to_ascii_lowercase();
-        AGENTS.iter().any(|name| s.contains(name))
+        process_info_is_agent(&val)
     }
 
     pub fn pane_read(&self, pane_id: &str, lines: usize) -> Result<String> {
@@ -416,15 +413,15 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["pane", "send-text", pane_id, text])
+        self.cli_run(&["pane", "send-text", "--", pane_id, text])
     }
 
     pub fn pane_run(&self, pane_id: &str, command: &str) -> Result<()> {
-        self.cli_run(&["pane", "run", pane_id, command])
+        self.cli_run(&["pane", "run", "--", pane_id, command])
     }
 
     pub fn pane_send_keys(&self, pane_id: &str, keys: &str) -> Result<()> {
-        self.cli_run(&["pane", "send-keys", pane_id, keys])
+        self.cli_run(&["pane", "send-keys", "--", pane_id, keys])
     }
 
     pub fn pane_focus(&self, pane_id: &str) -> Result<()> {
@@ -484,7 +481,7 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["tab", "rename", tab_id, label])
+        self.cli_run(&["tab", "rename", "--", tab_id, label])
     }
 
     pub fn pane_rename(&self, pane_id: &str, label: &str) -> Result<()> {
@@ -494,7 +491,7 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["pane", "rename", pane_id, label])
+        self.cli_run(&["pane", "rename", "--", pane_id, label])
     }
 
     pub fn pane_split(&self, pane_id: Option<&str>, direction: &str, cwd: &Path) -> Result<String> {
@@ -522,22 +519,14 @@ impl HerdrClient {
             args.push(ws);
         }
         let val = self.cli_json(&args)?;
-        val.get("root_pane")
-            .and_then(|p| p.get("pane_id"))
-            .or_else(|| val.get("tab").and_then(|t| t.get("root_pane")))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+        extract_root_pane_id(&val)
             .ok_or_else(|| anyhow!("missing root_pane in tab create response"))
     }
 
     pub fn workspace_create(&self, cwd: &Path) -> Result<String> {
         let cwd_str = cwd.to_string_lossy();
         let val = self.cli_json(&["workspace", "create", "--cwd", &cwd_str, "--focus"])?;
-        val.get("root_pane")
-            .and_then(|p| p.get("pane_id"))
-            .or_else(|| val.get("tab").and_then(|t| t.get("root_pane")))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+        extract_root_pane_id(&val)
             .ok_or_else(|| anyhow!("missing root_pane in workspace create response"))
     }
 
@@ -599,12 +588,91 @@ impl HerdrClient {
     }
 
     pub fn agent_start(&self, name: &str, kind: &str, pane_id: &str) -> Result<()> {
-        self.cli_run(&["agent", "start", name, "--kind", kind, "--pane", pane_id])
+        self.cli_run(&["agent", "start", "--kind", kind, "--pane", pane_id, "--", name])
     }
 
     pub fn send_prompt_to_pane(&self, pane_id: &str, prompt: &str) -> Result<()> {
         self.pane_send_text(pane_id, prompt)?;
         self.pane_send_keys(pane_id, "enter")
+    }
+}
+
+fn extract_pane_id_field(v: &Value) -> Option<&str> {
+    v.as_str()
+        .or_else(|| v.get("pane_id").and_then(Value::as_str))
+}
+
+fn extract_root_pane_id(val: &Value) -> Option<String> {
+    val.get("root_pane")
+        .and_then(extract_pane_id_field)
+        .or_else(|| {
+            val.get("tab")
+                .and_then(|t| t.get("root_pane"))
+                .and_then(extract_pane_id_field)
+        })
+        .map(str::to_string)
+}
+
+fn process_info_is_agent(val: &Value) -> bool {
+    const AGENTS: &[&str] = &[
+        "claude",
+        "codex",
+        "gemini",
+        "omp",
+        "antigravity",
+        "opencode",
+        "kilo",
+        "cursor",
+        "copilot",
+        "aider",
+    ];
+    let mut candidates: Vec<&str> = Vec::new();
+    collect_process_candidates(val, &mut candidates);
+    candidates.into_iter().any(|raw| {
+        let first = raw.split_whitespace().next().unwrap_or(raw);
+        let base = Path::new(first)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(first)
+            .to_ascii_lowercase();
+        AGENTS.iter().any(|&a| base == a)
+    })
+}
+
+fn collect_process_candidates<'a>(val: &'a Value, out: &mut Vec<&'a str>) {
+    let Some(obj) = val.as_object() else {
+        return;
+    };
+    for key in [
+        "process_name",
+        "foreground_process",
+        "command",
+        "exe",
+        "name",
+        "agent",
+        "agent_kind",
+    ] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str)
+            && !s.is_empty()
+        {
+            out.push(s);
+        }
+    }
+    for key in ["argv", "args"] {
+        if let Some(first) = obj
+            .get(key)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            && !first.is_empty()
+        {
+            out.push(first);
+        }
+    }
+    for nested in ["process", "foreground", "pane"] {
+        if let Some(sub) = obj.get(nested) {
+            collect_process_candidates(sub, out);
+        }
     }
 }
 
@@ -639,5 +707,34 @@ mod tests {
         assert_eq!(snap.agents.len(), 1);
         assert_eq!(snap.agents[0].display_title(), "Fixing bug");
         assert!(snap.agents[0].is_agent());
+    }
+
+    #[test]
+    fn process_info_agent_detection_avoids_substring_false_positives() {
+        // CWD containing "company" or "kilobyte" must NOT falsely match "omp" / "kilo".
+        let shell_in_company = json!({
+            "process_name": "zsh",
+            "cwd": "/Users/dev/company/kilobyte-compiler"
+        });
+        assert!(!process_info_is_agent(&shell_in_company));
+
+        let claude_proc = json!({
+            "foreground": { "exe": "/usr/local/bin/claude" }
+        });
+        assert!(process_info_is_agent(&claude_proc));
+
+        let omp_proc = json!({
+            "command": "omp --model sonnet"
+        });
+        assert!(process_info_is_agent(&omp_proc));
+    }
+
+    #[test]
+    fn extracts_root_pane_id_from_string_or_object() {
+        let obj = json!({ "tab": { "root_pane": { "pane_id": "w1:p9" } } });
+        assert_eq!(extract_root_pane_id(&obj).as_deref(), Some("w1:p9"));
+
+        let s = json!({ "tab": { "root_pane": "w1:p8" } });
+        assert_eq!(extract_root_pane_id(&s).as_deref(), Some("w1:p8"));
     }
 }
