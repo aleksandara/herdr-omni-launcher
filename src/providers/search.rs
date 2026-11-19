@@ -256,12 +256,13 @@ pub fn parse_vimgrep_output(base_dir: &Path, text: &str) -> Vec<LauncherItem> {
 }
 
 fn search_pane_outputs(ctx: &AppContext, pattern: &str) -> Vec<LauncherItem> {
-    if pattern.len() < 2 {
-        return Vec::new();
-    }
     let Ok(snap) = ctx.client.session_snapshot() else {
         return Vec::new();
     };
+    let extract_only = pattern.is_empty() || pattern.eq_ignore_ascii_case("refs") || pattern.eq_ignore_ascii_case("urls");
+    if !extract_only && pattern.len() < 2 {
+        return Vec::new();
+    }
     let needle = pattern.to_ascii_lowercase();
     let mut items = Vec::new();
     let mut seen_panes: HashSet<String> = HashSet::new();
@@ -299,17 +300,123 @@ fn search_pane_outputs(ctx: &AppContext, pattern: &str) -> Vec<LauncherItem> {
         } else {
             std::path::PathBuf::from(&agent.cwd)
         };
-        parse_pane_output_matches(
-            &agent.pane_id,
-            &agent.workspace_id,
-            &cwd,
-            &label,
-            &raw,
-            &needle,
-            &mut items,
-        );
+        if extract_only {
+            extract_pane_references(&agent.pane_id, &cwd, &raw, &mut items);
+        } else {
+            parse_pane_output_matches(
+                &agent.pane_id,
+                &agent.workspace_id,
+                &cwd,
+                &label,
+                &raw,
+                &needle,
+                &mut items,
+            );
+        }
     }
     items
+}
+
+/// Extract clickable `file:line` references (compiler errors, stack traces) and URLs from pane scrollback.
+pub fn extract_pane_references(
+    pane_id: &str,
+    base_dir: &Path,
+    output: &str,
+    out: &mut Vec<LauncherItem>,
+) {
+    let mut seen: HashSet<String> = HashSet::new();
+    let clean_lines = crate::ansi::parse_ansi_lines(output);
+    for line in &clean_lines {
+        if out.len() >= MAX_MATCHES {
+            break;
+        }
+        let text = line.to_string();
+        for tok in text.split_whitespace() {
+            let clean_tok = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '\'' | '"' | ',' | ';'));
+            if clean_tok.starts_with("https://") || clean_tok.starts_with("http://") {
+                if seen.insert(clean_tok.to_string()) {
+                    out.push(LauncherItem {
+                        id: format!("pane_url:{pane_id}:{clean_tok}"),
+                        kind: ItemKind::Command,
+                        title: clean_tok.to_string(),
+                        subtitle: format!("URL from {pane_id}"),
+                        meta: "url".to_string(),
+                        shortcut: None,
+                        indent: 0,
+                        tree_key: None,
+                        parent_keys: Vec::new(),
+                        has_children: false,
+                        is_focused: false,
+                        status_glyph: None,
+                        status_tone: StatusTone::Accent,
+                        icon: "🔗".to_string(),
+                        icon_color: None,
+                        search_extra: format!("url {pane_id} {clean_tok}"),
+                        score_boost: 10,
+                        payload: ItemPayload::Command {
+                            action_name: format!("open-url:{clean_tok}"),
+                            command_type: "shell".to_string(),
+                            shell_command: Some(format!(
+                                "{} '{}'",
+                                if cfg!(target_os = "macos") { "open" } else { "xdg-open" },
+                                clean_tok.replace('\'', "'\\''")
+                            )),
+                            plugin_action: None,
+                            herdr_subcommand: None,
+                            description: format!("Open {clean_tok} extracted from {pane_id}"),
+                        },
+                    });
+                }
+                continue;
+            }
+            // Match `path/file.ext:line` or `path/file.ext:line:col`
+            let mut parts = clean_tok.split(':');
+            let Some(path_part) = parts.next() else {
+                continue;
+            };
+            let Some(line_part) = parts.next() else {
+                continue;
+            };
+            if path_part.contains('.')
+                && !path_part.starts_with('.')
+                && let Ok(line_num) = line_part.parse::<usize>()
+                && line_num > 0
+            {
+                let key = format!("{path_part}:{line_num}");
+                if seen.insert(key.clone()) {
+                    let full = if Path::new(path_part).is_absolute() {
+                        std::path::PathBuf::from(path_part)
+                    } else {
+                        base_dir.join(path_part)
+                    };
+                    out.push(LauncherItem {
+                        id: format!("pane_ref:{pane_id}:{key}"),
+                        kind: ItemKind::SearchMatch,
+                        title: key.clone(),
+                        subtitle: format!("ref from {pane_id} · {}", text.trim()),
+                        meta: format!("L{line_num}"),
+                        shortcut: None,
+                        indent: 0,
+                        tree_key: None,
+                        parent_keys: Vec::new(),
+                        has_children: false,
+                        is_focused: false,
+                        status_glyph: None,
+                        status_tone: StatusTone::Working,
+                        icon: "📍".to_string(),
+                        icon_color: None,
+                        search_extra: format!("ref {pane_id} {key} {}", text.trim()),
+                        score_boost: 15,
+                        payload: ItemPayload::SearchMatch {
+                            path: full,
+                            rel_path: path_part.to_string(),
+                            line_num,
+                        },
+                    });
+                }
+            }
+        }
+    }
 }
 
 pub fn parse_pane_output_matches(
@@ -410,5 +517,16 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].title, "[w1:p2] error[E0308]: mismatched types");
         assert_eq!(out[0].subtitle, "claude · L2");
+    }
+
+    #[test]
+    fn extracts_urls_and_file_line_refs_from_pane_output() {
+        let mut out = Vec::new();
+        let output = "error at src/main.rs:42:5\nSee https://herdr.dev/docs for details\n";
+        extract_pane_references("w1:p1", Path::new("/repo"), output, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].title, "src/main.rs:42");
+        assert_eq!(out[0].kind, ItemKind::SearchMatch);
+        assert_eq!(out[1].title, "https://herdr.dev/docs");
     }
 }

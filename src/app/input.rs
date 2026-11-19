@@ -44,6 +44,15 @@ impl App {
                 KeyCode::Char('7') => return self.switch_tab(TabId::Git),
                 KeyCode::Char('8') => return self.switch_tab(TabId::Hosts),
                 KeyCode::Char('9') => return self.switch_tab(TabId::Processes),
+                KeyCode::Char('a') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
+                    return self.run_specific_action(ActionKind::ApproveAgent);
+                }
+                KeyCode::Char('d') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
+                    return self.run_specific_action(ActionKind::DenyAgent);
+                }
+                KeyCode::Char('n') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
+                    return self.jump_to_next_blocked_agent();
+                }
                 KeyCode::Enter => return self.open_actions_modal(),
                 _ => {}
             }

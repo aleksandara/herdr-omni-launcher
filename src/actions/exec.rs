@@ -134,12 +134,19 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::CloseLauncher)
         }
-        ActionKind::ToggleCollapse | ActionKind::PromptAgent | ActionKind::SpawnAgent(_) => {
-            Ok(ExecOutcome::StayOpen)
-        }
+        ActionKind::ToggleCollapse
+        | ActionKind::PromptAgent
+        | ActionKind::SendPaneOutputToAgent
+        | ActionKind::SpawnAgent(_) => Ok(ExecOutcome::StayOpen),
         ActionKind::ApproveAgent => {
             if let ItemPayload::Pane { pane_id, .. } = &item.payload {
                 ctx.client.pane_send_keys(pane_id, "enter")?;
+            }
+            Ok(ExecOutcome::StayOpen)
+        }
+        ActionKind::DenyAgent => {
+            if let ItemPayload::Pane { pane_id, .. } = &item.payload {
+                ctx.client.send_prompt_to_pane(pane_id, "n")?;
             }
             Ok(ExecOutcome::StayOpen)
         }

@@ -259,3 +259,22 @@ use std::path::PathBuf;
         assert_eq!(app.file_mode, FileSubMode::Files);
         assert!(app.status_message.as_deref().unwrap_or("").contains("Browsing "));
     }
+
+    #[test]
+    fn jump_to_next_blocked_agent_cycles_blocked_items() {
+        let mut app = test_app(TabId::Agents);
+        app.items = Arc::new(vec![
+            dummy_agent("p1", false, StatusTone::Working),
+            dummy_agent("p2", false, StatusTone::Blocked),
+            dummy_agent("p3", false, StatusTone::Idle),
+            dummy_agent("p4", false, StatusTone::Blocked),
+        ]);
+        app.refilter();
+        app.selected = 0;
+        app.jump_to_next_blocked_agent();
+        assert_eq!(app.selected, 1);
+        app.jump_to_next_blocked_agent();
+        assert_eq!(app.selected, 3);
+        app.jump_to_next_blocked_agent();
+        assert_eq!(app.selected, 1);
+    }

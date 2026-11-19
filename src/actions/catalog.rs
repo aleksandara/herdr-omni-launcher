@@ -263,6 +263,20 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
             ActionEntry {
+                kind: ActionKind::DenyAgent,
+                label: "Deny / send 'n' + Enter".into(),
+                shortcut: "Alt+D",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SendPaneOutputToAgent,
+                label: "Send pane output snippet to AI agent".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
                 kind: ActionKind::CreateTabInDir,
                 label: "New tab in pane directory".into(),
                 shortcut: "Ctrl+T",

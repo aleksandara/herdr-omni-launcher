@@ -148,6 +148,58 @@ impl App {
         }
     }
 
+    pub(super) fn jump_to_next_blocked_agent(&mut self) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let len = self.visible.len();
+        for offset in 1..=len {
+            let idx = (self.selected + offset) % len;
+            let item = &self.items[self.visible[idx].item_idx];
+            if item.status_tone == crate::model::StatusTone::Blocked {
+                self.selected = idx;
+                self.trigger_preview();
+                return;
+            }
+        }
+        self.status_message = Some("No blocked agents right now".to_string());
+    }
+
+    pub(super) fn open_send_pane_output_modal(&mut self, source_item: &LauncherItem) {
+        let ItemPayload::Pane { pane_id, .. } = &source_item.payload else {
+            return;
+        };
+        let raw = self.ctx.client.pane_read(pane_id, 35).unwrap_or_default();
+        let clean: Vec<String> = crate::ansi::parse_ansi_lines(&raw)
+            .into_iter()
+            .map(|l| l.to_string())
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let snippet = clean
+            .iter()
+            .rev()
+            .take(15)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let target_panes: Vec<String> = if let Some(caller) = &self.ctx.caller_pane_id
+            && caller != pane_id
+        {
+            vec![caller.clone()]
+        } else {
+            vec![pane_id.clone()]
+        };
+        self.input_modal = Some(InputModal::AgentPrompt {
+            title: format!("Send output from {pane_id} to agent"),
+            hint: "Edit prompt & press Enter to send · Esc cancel".to_string(),
+            pane_ids: target_panes,
+            input: format!("Fix/inspect output from {pane_id}: {snippet}"),
+        });
+    }
+
     pub(super) fn open_prompt_modal(&mut self) {
         let mut pane_ids: Vec<String> = if self.marked_ids.is_empty() {
             Vec::new()
@@ -335,6 +387,10 @@ impl App {
         }
         if kind == ActionKind::PromptAgent {
             self.open_prompt_modal();
+            return;
+        }
+        if kind == ActionKind::SendPaneOutputToAgent {
+            self.open_send_pane_output_modal(&item);
             return;
         }
         if let ActionKind::SpawnAgent(target) = kind {

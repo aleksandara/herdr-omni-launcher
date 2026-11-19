@@ -453,7 +453,8 @@ impl App {
     fn spawn_search_load(&mut self) {
         self.search_gen = self.search_gen.wrapping_add(1);
         let generation = self.search_gen;
-        if self.query.trim().len() < 2 {
+        let trimmed = self.query.trim();
+        if !trimmed.starts_with('%') && trimmed.len() < 2 {
             self.items = Arc::new(Vec::new());
             self.visible.clear();
             self.selected = 0;
