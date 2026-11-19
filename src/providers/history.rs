@@ -10,38 +10,76 @@ const MAX_HISTORY_ITEMS: usize = 5_000;
 #[must_use]
 pub fn load_history(ctx: &AppContext) -> Vec<LauncherItem> {
     let candidates = [
-        std::env::var_os("HISTFILE").map(PathBuf::from),
+        std::env::var_os("HISTFILE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
         Some(ctx.home_dir.join(".zsh_history")),
         Some(ctx.home_dir.join(".bash_history")),
     ];
 
     for path in candidates.into_iter().flatten() {
-        if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(bytes) = std::fs::read(&path)
+            && !bytes.is_empty()
+        {
             return parse_shell_history(&bytes);
         }
     }
     Vec::new()
 }
 
+/// Decode zsh metafication (`0x83` followed by `byte ^ 0x20`).
+fn unmetafy_zsh(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x83 && i + 1 < bytes.len() {
+            out.push(bytes[i + 1] ^ 0x20);
+            i += 2;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn strip_zsh_timestamp(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix(": ")?;
+    let (meta, cmd) = rest.split_once(';')?;
+    let (ts, dur) = meta.split_once(':')?;
+    if !ts.is_empty()
+        && ts.bytes().all(|b| b.is_ascii_digit())
+        && !dur.is_empty()
+        && dur.bytes().all(|b| b.is_ascii_digit())
+    {
+        Some(cmd)
+    } else {
+        None
+    }
+}
+
+fn has_odd_trailing_backslashes(s: &str) -> bool {
+    let count = s.bytes().rev().take_while(|&b| b == b'\\').count();
+    count % 2 == 1
+}
+
 /// Parse zsh/bash history bytes into deduplicated [`LauncherItem`]s (most recent first).
 #[must_use]
 pub fn parse_shell_history(bytes: &[u8]) -> Vec<LauncherItem> {
-    // zsh history can contain metafied/non-UTF-8 bytes; lossy conversion is safe.
-    let text = String::from_utf8_lossy(bytes);
+    let decoded = unmetafy_zsh(bytes);
+    let text = String::from_utf8_lossy(&decoded);
     let mut raw_cmds = Vec::new();
     let mut current = String::new();
 
     for line in text.lines() {
-        let stripped = if let Some(rest) = line.strip_prefix(": ")
-            && let Some((_, cmd)) = rest.split_once(';')
-        {
-            cmd
+        let stripped = if current.is_empty() {
+            strip_zsh_timestamp(line).unwrap_or(line)
         } else {
             line
         };
 
-        if let Some(cont) = stripped.strip_suffix('\\') {
-            current.push_str(cont);
+        if has_odd_trailing_backslashes(stripped) {
+            current.push_str(&stripped[..stripped.len() - 1]);
             current.push('\n');
         } else if !current.is_empty() {
             current.push_str(stripped);
@@ -109,5 +147,23 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "git status");
         assert_eq!(items[1].title, "cargo test");
+    }
+
+    #[test]
+    fn unmetafies_zsh_and_handles_plain_colon_and_even_backslashes() {
+        // Metafied UTF-8 for "é" (0xC3 0xA9; 0x83 escapes bytes in 0x80..=0x9F, e.g. 0x83 0xA0 -> 0x80).
+        // "echo \u{0080}" metafied is b"echo \x83\xa0"
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b": 1700000001:0;echo \\\\\n");
+        raw.extend_from_slice(b": foo; echo bar\n");
+        raw.extend_from_slice(b": 1700000002:0;echo caf\xc3\xa9 \x83\xa3\n");
+        let items = parse_shell_history(&raw);
+        assert_eq!(items.len(), 3);
+        // Even trailing backslashes do not merge the next command.
+        assert_eq!(items[2].title, "echo \\\\");
+        // Plain POSIX `: foo; echo bar` is not stripped as a zsh timestamp.
+        assert_eq!(items[1].title, ": foo; echo bar");
+        // Metafied 0x83 0xA3 decodes to 0x83 (not dropped/corrupted as raw 0x83 + '£').
+        assert!(items[0].title.starts_with("echo café "));
     }
 }

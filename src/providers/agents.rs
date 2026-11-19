@@ -348,11 +348,24 @@ fn status_presentation(status: &str) -> (Option<&'static str>, StatusTone, &'sta
 fn agent_icon(pane: &PaneInfo, has_font: bool) -> String {
     if let Some(kind) = pane.agent_kind_str() {
         let lower = kind.to_ascii_lowercase();
-        if has_font
-            && let Some(idx) = AGENT_VENDORS.iter().position(|v| lower.contains(v))
-            && let Some(ch) = char::from_u32(0xE1A0 + idx as u32)
-        {
-            return ch.to_string();
+        if has_font {
+            // Prefer exact match first, then longest substring match so "copilot" doesn't match "pi".
+            let vendor_idx = AGENT_VENDORS
+                .iter()
+                .position(|&v| lower == v)
+                .or_else(|| {
+                    AGENT_VENDORS
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| lower.contains(**v))
+                        .max_by_key(|(_, v)| v.len())
+                        .map(|(i, _)| i)
+                });
+            if let Some(idx) = vendor_idx
+                && let Some(ch) = char::from_u32(0xE1A0 + idx as u32)
+            {
+                return ch.to_string();
+            }
         }
         return match lower.as_str() {
             s if s.contains("claude") => "◆".to_string(),
@@ -416,27 +429,30 @@ pub fn clean_agent_title(raw: &str, folder: &str) -> String {
 }
 
 fn has_herdr_agent_font() -> bool {
-    let Some(home) = std::env::var_os("HOME") else {
-        return false;
-    };
-    let dirs = [
-        PathBuf::from(&home).join("Library/Fonts"),
-        PathBuf::from("/Library/Fonts"),
-        PathBuf::from(&home).join(".local/share/fonts"),
-    ];
-    dirs.iter().any(|dir| {
-        std::fs::read_dir(dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| {
-                let name = e.file_name().to_string_lossy().to_string();
-                name.starts_with("HerdrAgentIconsMax")
-                    && std::path::Path::new(&name)
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
-            })
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        let Some(home) = std::env::var_os("HOME") else {
+            return false;
+        };
+        let dirs = [
+            PathBuf::from(&home).join("Library/Fonts"),
+            PathBuf::from("/Library/Fonts"),
+            PathBuf::from(&home).join(".local/share/fonts"),
+        ];
+        dirs.iter().any(|dir| {
+            std::fs::read_dir(dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    name.starts_with("HerdrAgentIconsMax")
+                        && std::path::Path::new(&name)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
+                })
+        })
     })
 }
 
@@ -463,16 +479,25 @@ fn format_pane_age(pane: &PaneInfo) -> String {
     }
 }
 
+fn shorten_home_with(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    if !home.is_empty()
+        && let Some(rest) = path.strip_prefix(home)
+        && (rest.is_empty() || rest.starts_with('/'))
+    {
+        return if rest.is_empty() {
+            "~".to_string()
+        } else {
+            format!("~{rest}")
+        };
+    }
+    path.to_string()
+}
+
 fn shorten_home(path: &str) -> String {
     if let Some(home) = std::env::var_os("HOME") {
         let home_s = home.to_string_lossy();
-        if let Some(rest) = path.strip_prefix(home_s.as_ref()) {
-            return if rest.is_empty() {
-                "~".to_string()
-            } else {
-                format!("~{rest}")
-            };
-        }
+        return shorten_home_with(path, home_s.as_ref());
     }
     path.to_string()
 }
@@ -624,5 +649,24 @@ mod tests {
         assert_eq!(items[0].kind, ItemKind::Session);
         assert_eq!(items[0].title, "Session: default");
         assert_eq!(items[1].meta, "stopped");
+    }
+
+    #[test]
+    fn copilot_icon_does_not_match_pi_and_shorten_home_checks_boundary() {
+        let copilot = PaneInfo {
+            agent_kind: Some("copilot".into()),
+            ..PaneInfo::default()
+        };
+        let pi = PaneInfo {
+            agent_kind: Some("pi".into()),
+            ..PaneInfo::default()
+        };
+        assert_ne!(agent_icon(&copilot, true), agent_icon(&pi, true));
+        assert_eq!(shorten_home_with("/Users/alex/repo", "/Users/alex"), "~/repo");
+        assert_eq!(shorten_home_with("/Users/alex", "/Users/alex"), "~");
+        assert_eq!(
+            shorten_home_with("/Users/alexander/repo", "/Users/alex"),
+            "/Users/alexander/repo"
+        );
     }
 }

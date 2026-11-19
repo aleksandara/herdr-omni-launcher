@@ -392,7 +392,8 @@ pub fn parse_default_config_keys(text: &str) -> BTreeMap<String, Vec<String>> {
     for raw in text.lines() {
         let line = raw.trim_start();
         if let Some(header) = line.strip_prefix('[') {
-            in_keys = header.trim_start_matches('[').trim() == "keys]";
+            let clean_header = header.split('#').next().unwrap_or("").trim();
+            in_keys = clean_header.trim_start_matches('[').trim() == "keys]";
             continue;
         }
         if !in_keys {
@@ -409,8 +410,7 @@ pub fn parse_default_config_keys(text: &str) -> BTreeMap<String, Vec<String>> {
         {
             continue;
         }
-        let val_part = rhs.split('#').next().unwrap_or("").trim();
-        if let Some(keys) = parse_binding_value(val_part) {
+        if let Some(keys) = parse_binding_value(rhs.trim()) {
             actions.insert(action.to_string(), keys);
         }
     }
@@ -418,24 +418,9 @@ pub fn parse_default_config_keys(text: &str) -> BTreeMap<String, Vec<String>> {
 }
 
 fn parse_binding_value(raw: &str) -> Option<Vec<String>> {
-    if raw.starts_with('"') {
-        let s = raw.trim_matches('"');
-        return Some(if s.is_empty() {
-            Vec::new()
-        } else {
-            vec![s.to_string()]
-        });
-    }
-    if raw.starts_with('[') && raw.ends_with(']') {
-        let inner = &raw[1..raw.len() - 1];
-        let keys: Vec<String> = inner
-            .split(',')
-            .map(|s| s.trim().trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        return Some(keys);
-    }
-    None
+    let wrapped = format!("v = {raw}");
+    let table: toml::Table = toml::from_str(&wrapped).ok()?;
+    table.get("v").and_then(toml_value_to_keys)
 }
 
 fn toml_value_to_keys(val: &toml::Value) -> Option<Vec<String>> {
@@ -604,6 +589,21 @@ key = "prefix+h"
             &vec!["prefix+p".to_string(), "shift+left".to_string()]
         );
         assert!(map.get("new_worktree").unwrap().is_empty());
+    }
+
+    #[test]
+    fn parses_keybindings_with_hash_comma_and_header_comment() {
+        let sample = r#"
+[keys] # keybindings
+# rename_tab = ["prefix+,", "F2"]
+# hash_cmd = "prefix+#"
+"#;
+        let map = parse_default_config_keys(sample);
+        assert_eq!(
+            map.get("rename_tab").unwrap(),
+            &vec!["prefix+,".to_string(), "F2".to_string()]
+        );
+        assert_eq!(map.get("hash_cmd").unwrap(), &vec!["prefix+#".to_string()]);
     }
 
     #[test]

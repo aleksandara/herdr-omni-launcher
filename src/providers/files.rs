@@ -131,12 +131,20 @@ fn collect_fd_stdout(
     let mut items = Vec::new();
 
     for line in reader.lines().map_while(Result::ok) {
-        let rel = line.trim().trim_end_matches('/');
-        if rel.is_empty() {
+        let trimmed_slash = line.trim_end_matches('/');
+        if trimmed_slash.is_empty() {
             continue;
         }
+        let rel = trimmed_slash;
         let full_path = base_dir.join(rel);
-        let is_dir = force_dir || line.ends_with('/') || full_path.is_dir();
+        // Avoid up to 15,000 stat() calls when `fd` was already invoked with `--type f` or `--type d`.
+        let is_dir = if force_dir {
+            true
+        } else if is_home {
+            line.ends_with('/') || full_path.is_dir()
+        } else {
+            line.ends_with('/')
+        };
         let display = if is_home {
             format!("~/{rel}")
         } else {
@@ -202,20 +210,30 @@ fn load_zoxide(ctx: &AppContext) -> Vec<LauncherItem> {
         return Vec::new();
     }
     let home_str = ctx.home_dir.to_string_lossy();
+    let home_clean = home_str.trim_end_matches('/');
     let stdout = String::from_utf8_lossy(&output.stdout);
 
     stdout
         .lines()
         .enumerate()
         .filter_map(|(idx, line)| {
-            let raw = line.trim();
+            let raw = line.trim_end_matches('\r');
             if raw.is_empty() {
                 return None;
             }
             let path = PathBuf::from(raw);
-            let display = raw
-                .strip_prefix(home_str.as_ref())
-                .map_or_else(|| raw.to_string(), |r| format!("~{r}"));
+            let display = if !home_clean.is_empty()
+                && let Some(r) = raw.strip_prefix(home_clean)
+                && (r.is_empty() || r.starts_with('/'))
+            {
+                if r.is_empty() {
+                    "~".to_string()
+                } else {
+                    format!("~{r}")
+                }
+            } else {
+                raw.to_string()
+            };
             let name = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -282,12 +300,19 @@ pub fn native_walk(
                 break;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == "node_modules" || name == ".Trash" || (skip_hidden_git && name == ".git") {
+            if name == "node_modules"
+                || name == ".Trash"
+                || (is_home && name == ".cache")
+                || (skip_hidden_git && name == ".git")
+            {
                 continue;
             }
             let full = entry.path();
+            if is_home && full.ends_with("Library/Caches") {
+                continue;
+            }
             let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-            if is_dir && depth < max_depth {
+            if is_dir && depth + 1 < max_depth {
                 stack.push((full.clone(), depth + 1));
             }
             if dirs_only && !is_dir {

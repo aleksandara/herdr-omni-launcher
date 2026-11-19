@@ -25,27 +25,24 @@ pub fn parse_machines_json(val: &Value) -> Vec<LauncherItem> {
     machines
         .iter()
         .filter_map(|m| {
-            let id = m
+            let raw_id = m
                 .get("id")
                 .or_else(|| m.get("machine_id"))
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let label = m
+                .filter(|s| !s.is_empty());
+            let raw_label = m
                 .get("label")
                 .or_else(|| m.get("name"))
                 .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_string();
-            let target = m
+                .filter(|s| !s.is_empty());
+            let raw_target = m
                 .get("target")
                 .or_else(|| m.get("host"))
                 .and_then(Value::as_str)
-                .unwrap_or(&label)
-                .to_string();
-            if id.is_empty() && label.is_empty() {
-                return None;
-            }
+                .filter(|s| !s.is_empty());
+            let id = raw_id.or(raw_label).or(raw_target)?.to_string();
+            let label = raw_label.unwrap_or(&id).to_string();
+            let target = raw_target.unwrap_or(&label).to_string();
             let enabled = m
                 .get("enabled")
                 .and_then(Value::as_bool)
@@ -102,5 +99,21 @@ mod tests {
         assert_eq!(items[0].title, "devbox");
         assert_eq!(items[0].subtitle, "user@devbox.lan");
         assert_eq!(items[1].meta, "disabled");
+    }
+
+    #[test]
+    fn handles_missing_id_or_empty_label_without_colliding() {
+        let val = json!({
+            "machines": [
+                { "id": "", "label": "box1", "target": "u@box1" },
+                { "id": "m2", "label": "", "target": "u@box2" }
+            ]
+        });
+        let items = parse_machines_json(&val);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "host:box1");
+        assert_eq!(items[0].title, "box1");
+        assert_eq!(items[1].id, "host:m2");
+        assert_eq!(items[1].title, "m2");
     }
 }

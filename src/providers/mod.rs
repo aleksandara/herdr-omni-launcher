@@ -52,6 +52,8 @@ pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
         for mut item in h_agents.join().unwrap_or_default() {
             item.indent = 0;
             item.parent_keys.clear();
+            item.has_children = false;
+            item.tree_key = None;
             out.push(item);
         }
         out.extend(h_cmds.join().unwrap_or_default());
