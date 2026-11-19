@@ -35,6 +35,19 @@ pub struct LauncherConfig {
     pub layout: LayoutConfig,
     pub custom_actions: Vec<CustomActionConfig>,
     pub projects: Vec<ProjectConfig>,
+    pub snippets: Vec<SnippetConfig>,
+}
+
+/// Reusable prompt or command snippet (`[[snippets]]` in `config.toml`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SnippetConfig {
+    pub title: String,
+    pub body: String,
+    /// Optional category label (e.g., `"agent"`, `"git"`, `"shell"`).
+    pub category: String,
+    /// If true, pressing Enter submits with a trailing Enter keystroke.
+    pub auto_submit: bool,
 }
 
 /// Declarative project entry (`[[projects]]` in `config.toml`) with optional startup recipe.
@@ -305,5 +318,20 @@ spawn_agent = "claude api-agent"
             cfg.projects[0].spawn_agent.as_deref(),
             Some("claude api-agent")
         );
+    }
+
+    #[test]
+    fn deserializes_snippets() {
+        let toml_str = r#"
+[[snippets]]
+title = "Review diff"
+body = "Review uncommitted changes in {git_root} for bugs."
+category = "agent"
+auto_submit = true
+"#;
+        let cfg: LauncherConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(cfg.snippets.len(), 1);
+        assert_eq!(cfg.snippets[0].title, "Review diff");
+        assert!(cfg.snippets[0].auto_submit);
     }
 }

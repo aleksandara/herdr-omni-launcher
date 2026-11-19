@@ -53,6 +53,29 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             tail_to_bottom: false,
             highlight_line: None,
         },
+        ItemPayload::Snippet {
+            title,
+            body,
+            auto_submit,
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Snippet:  {title}")),
+                Line::from(format!(
+                    "Submit:   {}",
+                    if *auto_submit { "paste + Enter" } else { "paste only" }
+                )),
+                Line::default(),
+            ];
+            for l in body.lines() {
+                lines.push(Line::from(l.to_string()));
+            }
+            PreviewContent {
+                title: format!("✂ {title}"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
         ItemPayload::Host { id, label, target } => PreviewContent {
             title: format!("Host: {label}"),
             lines: vec![

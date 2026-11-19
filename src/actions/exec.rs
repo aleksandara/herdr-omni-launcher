@@ -363,6 +363,30 @@ pub fn execute_action(
             ctx.client.pane_run(&new_pane, &cmd_text)?;
             Ok(ExecOutcome::CloseLauncher)
         }
+        ActionKind::PasteSnippet { submit } => {
+            if let ItemPayload::Snippet { body, .. } = &item.payload {
+                let cwd_s = ctx.cwd.to_string_lossy();
+                let git_s = ctx
+                    .git_root
+                    .as_deref()
+                    .unwrap_or(&ctx.cwd)
+                    .to_string_lossy();
+                let expanded = body
+                    .replace("{cwd}", &cwd_s)
+                    .replace("{dir}", &cwd_s)
+                    .replace("{git_root}", &git_s);
+                if let Some(pane_id) = &ctx.caller_pane_id {
+                    if submit {
+                        ctx.client.send_prompt_to_pane(pane_id, &expanded)?;
+                    } else {
+                        ctx.client.pane_send_text(pane_id, &expanded)?;
+                    }
+                } else {
+                    copy_to_clipboard(&expanded);
+                }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
         ActionKind::CopyCommand => {
             let text = match &item.payload {
                 ItemPayload::Command {
@@ -385,6 +409,7 @@ pub fn execute_action(
                 ItemPayload::HistoryCmd { command } | ItemPayload::Process { command, .. } => {
                     command.clone()
                 }
+                ItemPayload::Snippet { body, .. } => body.clone(),
                 _ => item.title.clone(),
             };
             copy_to_clipboard(&text);

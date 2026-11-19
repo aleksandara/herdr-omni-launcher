@@ -81,12 +81,54 @@ pub fn load_commands(ctx: &AppContext) -> Vec<LauncherItem> {
         });
         let h_tasks = s.spawn(|| crate::providers::tasks::load_project_tasks(ctx));
 
-        let mut items = h_tasks.join().unwrap_or_default();
+        let mut items = load_snippets(ctx);
+        items.extend(h_tasks.join().unwrap_or_default());
         items.extend(h_user.join().unwrap_or_default());
         items.extend(h_plugin.join().unwrap_or_default());
         items.extend(h_internal.join().unwrap_or_default());
         items
     })
+}
+
+fn load_snippets(ctx: &AppContext) -> Vec<LauncherItem> {
+    ctx.config
+        .snippets
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.title.trim().is_empty() && !s.body.trim().is_empty())
+        .map(|(idx, s)| {
+            let first_line = s.body.lines().next().unwrap_or(&s.body).trim();
+            let cat = if s.category.trim().is_empty() {
+                "snippet".to_string()
+            } else {
+                s.category.clone()
+            };
+            LauncherItem {
+                id: format!("snippet:{idx}:{}", s.title),
+                kind: ItemKind::Snippet,
+                title: s.title.clone(),
+                subtitle: first_line.to_string(),
+                meta: cat.clone(),
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: None,
+                status_tone: StatusTone::Accent,
+                icon: "✂".to_string(),
+                icon_color: None,
+                search_extra: format!("snippet {cat} {} {}", s.title, s.body),
+                score_boost: 25,
+                payload: ItemPayload::Snippet {
+                    title: s.title.clone(),
+                    body: s.body.clone(),
+                    auto_submit: s.auto_submit,
+                },
+            }
+        })
+        .collect()
 }
 
 #[derive(Default, Deserialize)]

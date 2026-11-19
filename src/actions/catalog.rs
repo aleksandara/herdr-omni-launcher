@@ -448,6 +448,41 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
             });
             list
         }
+        ItemPayload::Snippet { auto_submit, .. } => vec![
+            ActionEntry {
+                kind: ActionKind::PasteSnippet {
+                    submit: *auto_submit,
+                },
+                label: if *auto_submit {
+                    "Send snippet to pane (submit)".into()
+                } else {
+                    "Paste snippet into pane".into()
+                },
+                shortcut: "Enter",
+                icon: "✂",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PasteSnippet {
+                    submit: !*auto_submit,
+                },
+                label: if *auto_submit {
+                    "Paste snippet without submitting".into()
+                } else {
+                    "Send snippet + press Enter".into()
+                },
+                shortcut: "Ctrl+E",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyCommand,
+                label: "Copy snippet".into(),
+                shortcut: "Ctrl+Y",
+                icon: "",
+                is_default: false,
+            },
+        ],
         ItemPayload::HistoryCmd { .. } => vec![
             ActionEntry {
                 kind: ActionKind::PasteToPane,
@@ -1029,6 +1064,7 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         | ItemPayload::Session { .. } => "pane",
         ItemPayload::Command { .. }
         | ItemPayload::HistoryCmd { .. }
+        | ItemPayload::Snippet { .. }
         | ItemPayload::Host { .. }
         | ItemPayload::Port { .. }
         | ItemPayload::Process { .. }

@@ -374,6 +374,7 @@ pub enum ItemKind {
     Project,
     Command,
     PluginAction,
+    Snippet,
     GitFile,
     GitBranch,
     GitCommit,
@@ -498,6 +499,11 @@ pub enum ItemPayload {
     HistoryCmd {
         command: String,
     },
+    Snippet {
+        title: String,
+        body: String,
+        auto_submit: bool,
+    },
     Host {
         id: String,
         label: String,
@@ -601,6 +607,7 @@ pub enum ActionKind {
     RunPopupCommandIn(LaunchTarget),
     RunCommandInPane,
     RunCommandInNewPane,
+    PasteSnippet { submit: bool },
     CopyCommand,
 
     // Git actions
