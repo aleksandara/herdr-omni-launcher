@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const MAX_PREVIEW_LINES: usize = 120;
 const MAX_PREVIEW_BYTES: usize = 32 * 1024;
@@ -123,8 +123,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             highlight_line: None,
         },
         ItemPayload::Pane { pane_id, cwd, .. } => {
-            let mut lines = match ctx.client.pane_read(pane_id, 80) {
-                Ok(text) if !text.trim().is_empty() => {
+            let mut lines = ctx
+                .client
+                .pane_read(pane_id, 80)
+                .ok()
+                .map(|text| {
                     let mut parsed = ansi::parse_ansi_lines(&text);
                     while parsed
                         .last()
@@ -133,14 +136,16 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                         parsed.pop();
                     }
                     parsed
-                }
-                _ => vec![
-                    Line::from(format!("Pane: {pane_id}")),
-                    Line::from(format!("CWD:  {}", cwd.display())),
-                    Line::default(),
-                    Line::from("(No live output captured)"),
-                ],
-            };
+                })
+                .filter(|parsed| !parsed.is_empty())
+                .unwrap_or_else(|| {
+                    vec![
+                        Line::from(format!("Pane: {pane_id}")),
+                        Line::from(format!("CWD:  {}", cwd.display())),
+                        Line::default(),
+                        Line::from("(No live output captured)"),
+                    ]
+                });
             if lines.len() > MAX_PREVIEW_LINES {
                 let start = lines.len() - MAX_PREVIEW_LINES;
                 lines = lines.split_off(start);
@@ -314,14 +319,18 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                     }
                 }
                 Ok(o) => {
-                    let mut out_lines =
-                        ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout));
+                    let mut out_lines: Vec<Line<'static>> =
+                        ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout))
+                            .into_iter()
+                            .take(MAX_PREVIEW_LINES / 2)
+                            .collect();
                     if !out_lines.is_empty() {
                         out_lines.push(Line::default());
                     }
                     let mut diff_args = vec!["diff", "--color=always"];
                     diff_args.extend(expr_args);
                     out_lines.extend(run_git_preview(git_root, &diff_args));
+                    out_lines.truncate(MAX_PREVIEW_LINES);
                     if out_lines.is_empty() {
                         vec![Line::from(format!("No differences for: {expr}"))]
                     } else {
@@ -346,6 +355,10 @@ fn preview_file(
     highlight_line: Option<usize>,
     use_bat: bool,
 ) -> Vec<Line<'static>> {
+    const MAX_SKIP_BYTES: usize = 2 * 1024 * 1024;
+    if path.is_dir() {
+        return preview_dir(path);
+    }
     let Ok(mut file) = File::open(path) else {
         return vec![Line::from(format!("Cannot open {}", path.display()))];
     };
@@ -357,13 +370,13 @@ fn preview_file(
         return vec![Line::from(format!("Binary file ({})", path.display()))];
     }
 
+    let (start_line, end_line) = match highlight_line {
+        Some(ln) => (ln.saturating_sub(25).max(1), ln + 60),
+        None => (1, MAX_PREVIEW_LINES),
+    };
     let range = match highlight_line {
-        Some(ln) => {
-            let start = ln.saturating_sub(25).max(1);
-            let end = ln + 60;
-            format!("{start}:{end}")
-        }
-        None => ":120".to_string(),
+        Some(_) => format!("{start_line}:{end_line}"),
+        None => format!(":{MAX_PREVIEW_LINES}"),
     };
     let bat_args = vec![
         "--style=numbers".to_string(),
@@ -376,6 +389,7 @@ fn preview_file(
     if use_bat
         && let Ok(out) = Command::new("bat")
         .args(&bat_args)
+        .arg("--")
         .arg(path)
         .env(
             "BAT_THEME",
@@ -394,16 +408,37 @@ fn preview_file(
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    let reader = BufReader::new(file.take(MAX_PREVIEW_BYTES as u64));
-    reader
-        .lines()
-        .take(MAX_PREVIEW_LINES)
-        .enumerate()
-        .filter_map(|(idx, res)| {
-            res.ok()
-                .map(|line| Line::from(format!("{:>4} │ {line}", idx + 1)))
-        })
-        .collect()
+    let mut reader = BufReader::new(file);
+    let mut lines = Vec::new();
+    let mut buf = Vec::new();
+    let mut line_no = 0usize;
+    let mut collected_bytes = 0usize;
+    let mut skipped_bytes = 0usize;
+
+    while line_no < end_line && lines.len() < MAX_PREVIEW_LINES {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                line_no += 1;
+                if line_no < start_line {
+                    skipped_bytes += read;
+                    if skipped_bytes > MAX_SKIP_BYTES {
+                        break;
+                    }
+                    continue;
+                }
+                collected_bytes += read;
+                let text = String::from_utf8_lossy(&buf);
+                let clean = text.trim_end_matches(['\r', '\n']);
+                lines.push(Line::from(format!("{line_no:>4} │ {clean}")));
+                if collected_bytes >= MAX_PREVIEW_BYTES {
+                    break;
+                }
+            }
+        }
+    }
+    lines
 }
 
 fn preview_dir(path: &Path) -> Vec<Line<'static>> {
@@ -412,38 +447,103 @@ fn preview_dir(path: &Path) -> Vec<Line<'static>> {
     };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
-    for entry in entries.flatten().take(120) {
+    let mut total = 0usize;
+    for entry in entries.flatten() {
+        total += 1;
+        if total > 1000 {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            dirs.push(Line::from(format!("📁 {name}/")));
+            dirs.push(format!("📁 {name}/"));
         } else {
-            files.push(Line::from(format!("📄 {name}")));
+            files.push(format!("📄 {name}"));
         }
     }
-    dirs.sort_by_key(std::string::ToString::to_string);
-    files.sort_by_key(std::string::ToString::to_string);
+    dirs.sort();
+    files.sort();
     dirs.extend(files);
     if dirs.is_empty() {
-        vec![Line::from("(empty directory)")]
-    } else {
-        dirs
+        return vec![Line::from("(empty directory)")];
     }
+    let truncated = total.saturating_sub(MAX_PREVIEW_LINES);
+    let mut out: Vec<Line<'static>> = dirs
+        .into_iter()
+        .take(MAX_PREVIEW_LINES)
+        .map(Line::from)
+        .collect();
+    if truncated > 0 {
+        out.push(Line::from(format!("… ({truncated} more)")));
+    }
+    out
 }
 
 fn run_git_preview(git_root: &Path, args: &[&str]) -> Vec<Line<'static>> {
-    let Ok(out) = Command::new("git")
+    let Ok(mut child) = Command::new("git")
         .args(args)
         .current_dir(git_root)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
     else {
         return Vec::new();
     };
-    if !out.status.success() {
+    let mut raw = Vec::new();
+    let mut line_count = 0usize;
+    if let Some(stdout) = child.stdout.take() {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        while line_count < MAX_PREVIEW_LINES && raw.len() < MAX_PREVIEW_BYTES {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    raw.extend_from_slice(&buf);
+                    line_count += 1;
+                }
+            }
+        }
+    }
+    if line_count >= MAX_PREVIEW_LINES || raw.len() >= MAX_PREVIEW_BYTES {
+        let _ = child.kill();
+    }
+    let status = child.wait().ok();
+    if raw.is_empty() && !status.is_some_and(|s| s.success()) {
         return Vec::new();
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&raw);
     ansi::parse_ansi_lines(&text)
         .into_iter()
         .take(MAX_PREVIEW_LINES)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_file_fallback_centers_on_highlight_line_and_handles_dirs() {
+        let dir = std::env::temp_dir().join(format!("herdr-preview-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file_path = dir.join("sample.txt");
+        let mut content = String::new();
+        for i in 1..=200 {
+            use std::fmt::Write;
+            let _ = writeln!(content, "row {i}");
+        }
+        std::fs::write(&file_path, content).unwrap();
+
+        // Pure-Rust fallback (`use_bat = false`) must jump to start = 150 - 25 = 125.
+        let lines = preview_file(&file_path, Some(150), false);
+        assert!(!lines.is_empty());
+        assert_eq!(lines[0].to_string(), " 125 │ row 125");
+        assert_eq!(lines[25].to_string(), " 150 │ row 150");
+
+        // Passing a directory to preview_file falls back to preview_dir instead of EISDIR error.
+        let dir_lines = preview_file(&dir, None, false);
+        assert!(dir_lines.iter().any(|l| l.to_string().contains("sample.txt")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
