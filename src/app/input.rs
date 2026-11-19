@@ -1,0 +1,485 @@
+//! Keyboard and mouse input handling and tab/list navigation for [`App`].
+
+use super::App;
+use crate::model::{
+    ActionKind, FileSubMode, GitSubMode, ItemPayload, ProcessSubMode, ScopeFilter, TabId,
+};
+use crate::ui::compute_scroll_offset;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use std::time::Instant;
+
+impl App {
+    pub(super) fn handle_key(&mut self, key: KeyEvent) {
+        self.status_message = None;
+
+        if self.rename_state.is_some() {
+            self.handle_rename_key(key);
+            return;
+        }
+        if self.close_confirm.is_some() {
+            self.handle_close_confirm_key(key);
+            return;
+        }
+        if self.input_modal.is_some() {
+            self.handle_input_modal_key(key);
+            return;
+        }
+
+        if self.actions_open {
+            self.handle_actions_key(key);
+            return;
+        }
+
+        // Alt+1..8 jumps to tabs directly; Alt+Up/Down scrolls preview
+        if key.modifiers.contains(KeyModifiers::ALT) {
+            match key.code {
+                KeyCode::Up => return self.scroll_preview(-4),
+                KeyCode::Down => return self.scroll_preview(4),
+                KeyCode::Char('1') => return self.switch_tab(TabId::All),
+                KeyCode::Char('2') => return self.switch_tab(TabId::Commands),
+                KeyCode::Char('3') => return self.switch_tab(TabId::Agents),
+                KeyCode::Char('4') => return self.switch_tab(TabId::Files),
+                KeyCode::Char('5') => return self.switch_tab(TabId::Search),
+                KeyCode::Char('6') => return self.switch_tab(TabId::History),
+                KeyCode::Char('7') => return self.switch_tab(TabId::Git),
+                KeyCode::Char('8') => return self.switch_tab(TabId::Hosts),
+                KeyCode::Char('9') => return self.switch_tab(TabId::Processes),
+                KeyCode::Enter => return self.open_actions_modal(),
+                _ => {}
+            }
+        }
+
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char(' ') => {
+                    self.toggle_mark_and_advance(1);
+                    return;
+                }
+                KeyCode::Char('c') => {
+                    self.should_quit = true;
+                    return;
+                }
+                KeyCode::Char('k') => {
+                    self.open_actions_modal();
+                    return;
+                }
+                KeyCode::Char('p') => {
+                    self.show_preview = !self.show_preview;
+                    if self.show_preview {
+                        self.trigger_preview();
+                    }
+                    return;
+                }
+                KeyCode::Char('u') => {
+                    self.query.clear();
+                    if self.active_tab == TabId::Search {
+                        self.pending_search_at = None;
+                        self.spawn_search_load();
+                    } else {
+                        self.refilter();
+                        self.trigger_preview();
+                    }
+                    return;
+                }
+                KeyCode::Char('j' | 'n') => {
+                    self.move_selection(1);
+                    return;
+                }
+                // Sub-bar shortcuts on Files tab (matching C-b C-p + Home)
+                KeyCode::Char('f') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::Files);
+                }
+                KeyCode::Char('d') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::Dirs);
+                }
+                KeyCode::Char('g') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::GitRoot);
+                }
+                KeyCode::Char('x') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::Zoxide);
+                }
+                KeyCode::Char('o') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::Home);
+                }
+                KeyCode::Char('a') if self.active_tab == TabId::Files => {
+                    return self.switch_file_mode(FileSubMode::All);
+                }
+                // Quick action shortcuts
+                KeyCode::Char('e') => {
+                    self.run_quick_action(ActionKind::OpenEditorIn(
+                        self.ctx.config.launch.editor_target,
+                    ));
+                    return;
+                }
+                KeyCode::Char('t') => {
+                    self.run_quick_action(ActionKind::CreateTabInDir);
+                    return;
+                }
+                KeyCode::Char('w') => {
+                    self.run_quick_action(ActionKind::CreateWorkspaceInDir);
+                    return;
+                }
+                KeyCode::Char('y') => {
+                    self.run_quick_action(ActionKind::CopyPath);
+                    return;
+                }
+                KeyCode::Char('r') => {
+                    self.start_inline_rename();
+                    return;
+                }
+                KeyCode::Char('m') => {
+                    self.open_prompt_modal();
+                    return;
+                }
+                KeyCode::Char('x') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
+                    self.run_quick_action(ActionKind::CloseTarget);
+                    return;
+                }
+                KeyCode::Char('x') if self.active_tab == TabId::Processes => {
+                    if let Some(item) = self.selected_item().cloned() {
+                        match item.payload {
+                            ItemPayload::Port { .. } => {
+                                self.run_specific_action(ActionKind::KillPortProcess {
+                                    force: false,
+                                });
+                            }
+                            ItemPayload::Process { .. } => {
+                                self.run_specific_action(ActionKind::KillProcess { force: false });
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        match key.code {
+            KeyCode::Esc => {
+                if self.marked_ids.is_empty() {
+                    self.should_quit = true;
+                } else {
+                    self.marked_ids.clear();
+                }
+            }
+            KeyCode::Tab => self.switch_tab(self.active_tab.next_enabled(&self.ctx.config)),
+            KeyCode::BackTab => self.switch_tab(self.active_tab.prev_enabled(&self.ctx.config)),
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.toggle_mark_and_advance(-1);
+            }
+            KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.toggle_mark_and_advance(1);
+            }
+            KeyCode::Up => self.move_selection(-1),
+            KeyCode::Down => self.move_selection(1),
+            KeyCode::PageUp => self.move_selection(-10),
+            KeyCode::PageDown => self.move_selection(10),
+            KeyCode::Left if self.query.is_empty() => self.handle_left_empty(),
+            KeyCode::Right if self.query.is_empty() => self.handle_right_empty(),
+            KeyCode::Enter => self.run_default_action(),
+            KeyCode::Backspace if self.query.pop().is_some() => {
+                if self.active_tab == TabId::Search {
+                    self.pending_search_at = Some(Instant::now());
+                } else {
+                    self.refilter();
+                    self.trigger_preview();
+                }
+            }
+            KeyCode::Backspace if self.query.is_empty() && self.scope_filter != ScopeFilter::None => {
+                self.scope_filter = ScopeFilter::None;
+                self.refilter();
+                self.trigger_preview();
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if self.query.is_empty()
+                    && self.scope_filter == ScopeFilter::None
+                    && let Some(scope) = ScopeFilter::from_sigil(self.active_tab, c)
+                {
+                    self.scope_filter = scope;
+                    self.refilter();
+                    self.trigger_preview();
+                    return;
+                }
+                self.query.push(c);
+                if self.active_tab == TabId::Search {
+                    self.pending_search_at = Some(Instant::now());
+                } else {
+                    self.refilter();
+                    self.trigger_preview();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_actions_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('k') => {
+                    self.actions_open = false;
+                    return;
+                }
+                KeyCode::Char('c') => {
+                    self.actions_open = false;
+                    self.should_quit = true;
+                    return;
+                }
+                _ => return,
+            }
+        }
+        match key.code {
+            KeyCode::Esc => self.actions_open = false,
+            KeyCode::Up => {
+                self.action_selected = self.action_selected.saturating_sub(1);
+            }
+            KeyCode::Down if self.action_selected + 1 < self.filtered_actions.len() => {
+                self.action_selected += 1;
+            }
+            KeyCode::Enter => {
+                if let Some(act) = self.filtered_actions.get(self.action_selected).cloned() {
+                    self.actions_open = false;
+                    self.run_specific_action(act.kind);
+                }
+            }
+            KeyCode::Backspace if self.action_query.pop().is_some() => {
+                self.filter_actions();
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.action_query.push(c);
+                self.filter_actions();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.input_modal.is_some()
+            || self.rename_state.is_some()
+            || self.close_confirm.is_some()
+        {
+            return;
+        }
+        let col = mouse.column;
+        let row = mouse.row;
+
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                if self.actions_open {
+                    self.action_selected = self.action_selected.saturating_sub(1);
+                } else if rect_contains(self.regions.preview_area, col, row) {
+                    self.scroll_preview(-3);
+                } else {
+                    self.move_selection(-3);
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if self.actions_open {
+                    if self.action_selected + 1 < self.filtered_actions.len() {
+                        self.action_selected += 1;
+                    }
+                } else if rect_contains(self.regions.preview_area, col, row) {
+                    self.scroll_preview(3);
+                } else {
+                    self.move_selection(3);
+                }
+            }
+            MouseEventKind::Down(MouseButton::Right)
+                if !self.actions_open && rect_contains(self.regions.list_area, col, row) =>
+            {
+                let idx =
+                    self.regions.list_scroll_offset + (row - self.regions.list_area.y) as usize;
+                if idx < self.visible.len() {
+                    self.selected = idx;
+                    self.trigger_preview();
+                    self.open_actions_modal();
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if self.actions_open {
+                    if rect_contains(self.regions.action_list_area, col, row) {
+                        let idx = self.regions.action_scroll_offset
+                            + (row - self.regions.action_list_area.y) as usize;
+                        if let Some(act) = self.filtered_actions.get(idx).cloned() {
+                            self.actions_open = false;
+                            self.run_specific_action(act.kind);
+                        }
+                    } else if !rect_contains(self.regions.action_modal_area, col, row) {
+                        self.actions_open = false;
+                    }
+                    return;
+                }
+
+                for &(rect, tab) in &self.regions.tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_tab(tab);
+                        return;
+                    }
+                }
+                for &(rect, mode) in &self.regions.file_sub_tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_file_mode(mode);
+                        return;
+                    }
+                }
+                for &(rect, mode) in &self.regions.git_sub_tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_git_mode(mode);
+                        return;
+                    }
+                }
+                for &(rect, mode) in &self.regions.process_sub_tabs.clone() {
+                    if rect_contains(rect, col, row) {
+                        self.switch_process_mode(mode);
+                        return;
+                    }
+                }
+                if rect_contains(self.regions.preview_toggle, col, row) {
+                    self.show_preview = !self.show_preview;
+                    if self.show_preview {
+                        self.trigger_preview();
+                    }
+                    return;
+                }
+                if rect_contains(self.regions.actions_button, col, row) {
+                    self.open_actions_modal();
+                    return;
+                }
+                if rect_contains(self.regions.list_area, col, row) {
+                    let idx = self.regions.list_scroll_offset + (row - self.regions.list_area.y) as usize;
+                    if idx < self.visible.len() {
+                        if self.selected == idx {
+                            self.run_default_action();
+                        } else {
+                            self.selected = idx;
+                            self.trigger_preview();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn switch_tab(&mut self, tab: TabId) {
+        if self.active_tab == tab || !tab.is_enabled(&self.ctx.config) {
+            return;
+        }
+        self.pending_search_at = None;
+        self.active_tab = tab;
+        self.actions_open = false;
+        self.scope_filter = ScopeFilter::None;
+        self.marked_ids.clear();
+        self.activate_current_tab();
+    }
+
+    fn toggle_mark_and_advance(&mut self, delta: isize) {
+        let Some(id) = self.selected_item().map(|i| i.id.clone()) else {
+            return;
+        };
+        if !self.marked_ids.remove(&id) {
+            self.marked_ids.insert(id);
+        }
+        self.move_selection(delta);
+    }
+
+    pub(super) fn switch_file_mode(&mut self, mode: FileSubMode) {
+        if self.file_mode == mode || !mode.is_enabled(&self.ctx.config) {
+            return;
+        }
+        self.file_mode = mode;
+        self.activate_current_tab();
+    }
+
+    fn switch_git_mode(&mut self, mode: GitSubMode) {
+        if self.git_mode == mode {
+            return;
+        }
+        self.git_mode = mode;
+        self.activate_current_tab();
+    }
+
+    fn switch_process_mode(&mut self, mode: ProcessSubMode) {
+        if self.process_mode == mode {
+            return;
+        }
+        self.process_mode = mode;
+        self.activate_current_tab();
+    }
+
+    fn handle_left_empty(&mut self) {
+        match self.active_tab {
+            TabId::Agents => {
+                if let Some(item) = self.selected_item().cloned()
+                    && let Some(key) = item.tree_key
+                    && item.has_children
+                {
+                    self.collapsed_keys.insert(key);
+                    self.refilter();
+                }
+            }
+            TabId::Files => self.switch_file_mode(self.file_mode.prev_enabled(&self.ctx.config)),
+            TabId::Git => self.switch_git_mode(self.git_mode.prev()),
+            TabId::Processes => self.switch_process_mode(self.process_mode.prev()),
+            _ => {}
+        }
+    }
+
+    fn handle_right_empty(&mut self) {
+        match self.active_tab {
+            TabId::Agents => {
+                if let Some(item) = self.selected_item().cloned()
+                    && let Some(key) = item.tree_key
+                    && item.has_children
+                {
+                    self.collapsed_keys.remove(&key);
+                    self.refilter();
+                }
+            }
+            TabId::Files => self.switch_file_mode(self.file_mode.next_enabled(&self.ctx.config)),
+            TabId::Git => self.switch_git_mode(self.git_mode.next()),
+            TabId::Processes => self.switch_process_mode(self.process_mode.next()),
+            _ => {}
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let max_idx = self.visible.len().saturating_sub(1) as isize;
+        let next = (self.selected as isize + delta).clamp(0, max_idx) as usize;
+        if next != self.selected {
+            self.selected = next;
+            let height = self.regions.list_area.height as usize;
+            self.scroll_offset = compute_scroll_offset(
+                self.selected,
+                self.scroll_offset,
+                height,
+                self.visible.len(),
+            );
+            self.trigger_preview();
+        }
+    }
+
+    fn scroll_preview(&mut self, delta: isize) {
+        let base = self.preview_scroll.unwrap_or(self.regions.preview_scroll);
+        let max_scroll = self.regions.preview_max_scroll;
+        let next = (base as isize + delta).clamp(0, max_scroll as isize) as u16;
+        self.preview_scroll = Some(next);
+    }
+
+}
+
+fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {
+    col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
+}
+
