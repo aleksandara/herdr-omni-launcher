@@ -238,11 +238,7 @@ impl Theme {
         set("blue", &mut self.blue);
         set("teal", &mut self.teal);
         set("peach", &mut self.peach);
-        if let Some(val) = map.get("surface_dim")
-            && let Some(c) = parse_color(val)
-        {
-            self.border = c;
-        }
+        set("border", &mut self.border);
     }
 }
 
@@ -267,6 +263,11 @@ fn herdr_config_path() -> Option<PathBuf> {
         && !p.is_empty()
     {
         return Some(PathBuf::from(p));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("herdr/config.toml"));
     }
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/herdr/config.toml"))
 }
@@ -311,6 +312,7 @@ pub fn parse_color(s: &str) -> Option<Color> {
     }
     if let Some(hex) = s.strip_prefix('#')
         && hex.len() == 6
+        && hex.is_ascii()
     {
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
         let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
@@ -337,16 +339,26 @@ mod tests {
         assert_eq!(parse_color("rgb(31, 35, 40)"), Some(Color::Rgb(31, 35, 40)));
         assert_eq!(parse_color("reset"), Some(Color::Reset));
         assert_eq!(parse_color("invalid"), None);
+        // 6-byte non-ASCII strings must not panic on UTF-8 char boundaries.
+        assert_eq!(parse_color("#ééé"), None);
+        assert_eq!(parse_color("#🎨ab"), None);
     }
 
     #[test]
     fn built_in_themes_and_overrides_work() {
         let mut theme = Theme::from_name("tokyo-night");
+        let orig_border = theme.border;
         let mut overrides = HashMap::new();
         overrides.insert("panel_bg".to_string(), "#ffffff".to_string());
         overrides.insert("text".to_string(), "#1f2328".to_string());
+        overrides.insert("surface_dim".to_string(), "#eeeeee".to_string());
         theme.apply_overrides(&overrides);
         assert_eq!(theme.panel_bg, Color::Rgb(255, 255, 255));
         assert_eq!(theme.text, Color::Rgb(31, 35, 40));
+        assert_eq!(theme.border, orig_border);
+
+        overrides.insert("border".to_string(), "#112233".to_string());
+        theme.apply_overrides(&overrides);
+        assert_eq!(theme.border, Color::Rgb(17, 34, 51));
     }
 }

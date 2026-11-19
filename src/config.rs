@@ -192,11 +192,26 @@ fn config_file_path() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".config/herdr/plugins/config/herdr-omni-launcher/config.toml"))
 }
 
+fn herdr_plugins_json_path() -> Option<PathBuf> {
+    if let Some(cfg_path) = std::env::var_os("HERDR_CONFIG_PATH")
+        && !cfg_path.is_empty()
+        && let Some(parent) = PathBuf::from(cfg_path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        return Some(parent.join("plugins.json"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("herdr/plugins.json"));
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/herdr/plugins.json"))
+}
+
 fn is_tilish_enabled() -> bool {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(path) = herdr_plugins_json_path() else {
         return false;
     };
-    let path = PathBuf::from(home).join(".config/herdr/plugins.json");
     let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
     };
