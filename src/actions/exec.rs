@@ -113,6 +113,48 @@ pub fn execute_action(
             }
             Ok(ExecOutcome::StayOpen)
         }
+        ActionKind::OpenProject => {
+            if let ItemPayload::Project {
+                path,
+                startup_command,
+                spawn_agent,
+                ..
+            } = &item.payload
+            {
+                let existing_ws = ctx.client.session_snapshot().ok().and_then(|snap| {
+                    snap.workspaces.into_iter().find_map(|ws| {
+                        (Path::new(&ws.cwd) == path.as_path()).then_some(ws.workspace_id)
+                    })
+                });
+                if let Some(ws_id) = existing_ws {
+                    ctx.client.workspace_focus(&ws_id)?;
+                } else {
+                    let root_pane = ctx.client.workspace_create(path)?;
+                    if let Some(cmd) = startup_command
+                        && !cmd.trim().is_empty()
+                    {
+                        let _ = ctx.client.pane_run(&root_pane, &expand_env_vars(cmd));
+                    }
+                    if let Some(ag) = spawn_agent
+                        && !ag.trim().is_empty()
+                    {
+                        let (kind, name) = parse_spawn_agent_input(ag);
+                        let target_pane = if startup_command
+                            .as_deref()
+                            .is_some_and(|c| !c.trim().is_empty())
+                        {
+                            ctx.client
+                                .pane_split(Some(&root_pane), "right", path)
+                                .unwrap_or(root_pane)
+                        } else {
+                            root_pane
+                        };
+                        let _ = ctx.client.agent_start(name, kind, &target_pane);
+                    }
+                }
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
         ActionKind::CopyPath => {
             if let Some(p) = file_or_dir_path(item) {
                 copy_to_clipboard(&p.to_string_lossy());

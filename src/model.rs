@@ -371,6 +371,7 @@ pub enum ItemKind {
     Agent,
     File,
     Dir,
+    Project,
     Command,
     PluginAction,
     GitFile,
@@ -412,6 +413,12 @@ pub enum ItemPayload {
     Dir {
         path: PathBuf,
         display_path: String,
+    },
+    Project {
+        name: String,
+        path: PathBuf,
+        startup_command: Option<String>,
+        spawn_agent: Option<String>,
     },
     Workspace {
         workspace_id: String,
@@ -565,6 +572,7 @@ pub enum ActionKind {
     SplitPaneRightInDir,
     SplitPaneDownInDir,
     PivotCwd,
+    OpenProject,
     CopyPath,
 
     // Agents / Herdr hierarchy actions

@@ -145,6 +145,7 @@ pub(super) fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf
     match &item.payload {
         ItemPayload::File { path, .. }
         | ItemPayload::Dir { path, .. }
+        | ItemPayload::Project { path, .. }
         | ItemPayload::GitFile { path, .. }
         | ItemPayload::GitWorktree { path, .. }
         | ItemPayload::SearchMatch { path, .. } => Some(path.clone()),
@@ -155,6 +156,7 @@ pub(super) fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf
 pub(super) fn dir_path(item: &LauncherItem, fallback: &Path) -> Option<std::path::PathBuf> {
     match &item.payload {
         ItemPayload::Dir { path, .. }
+        | ItemPayload::Project { path, .. }
         | ItemPayload::Workspace { cwd: path, .. }
         | ItemPayload::Pane { cwd: path, .. }
         | ItemPayload::GitWorktree { path, .. } => Some(path.clone()),

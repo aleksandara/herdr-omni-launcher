@@ -48,7 +48,7 @@ pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
             if ctx.config.features.zoxide {
                 files::load_files(ctx, FileSubMode::Zoxide)
             } else {
-                Vec::new()
+                files::load_configured_projects(ctx)
             }
         });
         let h_files = s.spawn(|| files::load_files(ctx, FileSubMode::Files));

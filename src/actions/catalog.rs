@@ -51,6 +51,43 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::Project { .. } => vec![
+            ActionEntry {
+                kind: ActionKind::OpenProject,
+                label: "Open project workspace (focus or create + run recipe)".into(),
+                shortcut: "Enter",
+                icon: "🚀",
+                is_default: true,
+            },
+            ActionEntry {
+                kind: ActionKind::PivotCwd,
+                label: "Browse project in launcher".into(),
+                shortcut: "Ctrl+Enter",
+                icon: "📂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CreateTabInDir,
+                label: "Open project in new tab".into(),
+                shortcut: "Ctrl+T",
+                icon: "🗂",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::SpawnAgent(LaunchTarget::Pane),
+                label: "Spawn AI agent in project".into(),
+                shortcut: "",
+                icon: "",
+                is_default: false,
+            },
+            ActionEntry {
+                kind: ActionKind::CopyPath,
+                label: "Copy project path".into(),
+                shortcut: "Ctrl+Y",
+                icon: "📎",
+                is_default: false,
+            },
+        ],
         ItemPayload::Dir { .. } => {
             let mut list = vec![
                 ActionEntry {
@@ -976,7 +1013,9 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
 fn item_context_tag(item: &LauncherItem) -> &'static str {
     match &item.payload {
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => "file",
-        ItemPayload::Dir { .. } | ItemPayload::GitWorktree { .. } => "dir",
+        ItemPayload::Dir { .. }
+        | ItemPayload::Project { .. }
+        | ItemPayload::GitWorktree { .. } => "dir",
         ItemPayload::GitFile { .. }
         | ItemPayload::GitBranch { .. }
         | ItemPayload::GitCommit { .. }

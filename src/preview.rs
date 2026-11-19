@@ -209,6 +209,35 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             tail_to_bottom: false,
             highlight_line: None,
         },
+        ItemPayload::Project {
+            name,
+            path,
+            startup_command,
+            spawn_agent,
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Project:  {name}")),
+                Line::from(format!("Path:     {}", path.display())),
+            ];
+            if let Some(cmd) = startup_command
+                && !cmd.trim().is_empty()
+            {
+                lines.push(Line::from(format!("Startup:  {cmd}")));
+            }
+            if let Some(ag) = spawn_agent
+                && !ag.trim().is_empty()
+            {
+                lines.push(Line::from(format!("Agent:    {ag}")));
+            }
+            lines.push(Line::default());
+            lines.extend(preview_dir(path));
+            PreviewContent {
+                title: format!("🚀 {name}"),
+                lines,
+                tail_to_bottom: false,
+                highlight_line: None,
+            }
+        }
         ItemPayload::Pane { pane_id, cwd, .. } => {
             let mut lines = ctx
                 .client

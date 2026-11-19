@@ -202,18 +202,88 @@ fn collect_fd_stdout(
     items
 }
 
+/// Build launcher items from user-configured `[[projects]]` in `config.toml`.
+#[must_use]
+pub fn load_configured_projects(ctx: &AppContext) -> Vec<LauncherItem> {
+    ctx.config
+        .projects
+        .iter()
+        .filter(|p| !p.path.trim().is_empty())
+        .map(|p| {
+            let expanded = if let Some(rest) = p.path.strip_prefix("~/") {
+                ctx.home_dir.join(rest)
+            } else if p.path == "~" {
+                ctx.home_dir.clone()
+            } else {
+                PathBuf::from(&p.path)
+            };
+            let title = if p.name.trim().is_empty() {
+                expanded
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&p.path)
+                    .to_string()
+            } else {
+                p.name.clone()
+            };
+            let mut recipe_parts = Vec::new();
+            if let Some(cmd) = &p.startup_command
+                && !cmd.trim().is_empty()
+            {
+                recipe_parts.push(cmd.as_str());
+            }
+            if let Some(ag) = &p.spawn_agent
+                && !ag.trim().is_empty()
+            {
+                recipe_parts.push(ag.as_str());
+            }
+            let subtitle = if recipe_parts.is_empty() {
+                p.path.clone()
+            } else {
+                format!("{} · {}", p.path, recipe_parts.join(" + "))
+            };
+            LauncherItem {
+                id: format!("project:{}", expanded.display()),
+                kind: ItemKind::Project,
+                title: title.clone(),
+                subtitle,
+                meta: "project".to_string(),
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: Some("★"),
+                status_tone: StatusTone::Accent,
+                icon: "🚀".to_string(),
+                icon_color: None,
+                search_extra: format!("project {title} {}", p.path),
+                score_boost: 60,
+                payload: ItemPayload::Project {
+                    name: title,
+                    path: expanded,
+                    startup_command: p.startup_command.clone(),
+                    spawn_agent: p.spawn_agent.clone(),
+                },
+            }
+        })
+        .collect()
+}
+
 fn load_zoxide(ctx: &AppContext) -> Vec<LauncherItem> {
+    let mut items = load_configured_projects(ctx);
     let Ok(output) = Command::new("zoxide").args(["query", "-l"]).output() else {
-        return Vec::new();
+        return items;
     };
     if !output.status.success() {
-        return Vec::new();
+        return items;
     }
     let home_str = ctx.home_dir.to_string_lossy();
     let home_clean = home_str.trim_end_matches('/');
     let stdout = String::from_utf8_lossy(&output.stdout);
 
-    stdout
+    items.extend(stdout
         .lines()
         .enumerate()
         .filter_map(|(idx, line)| {
@@ -263,8 +333,8 @@ fn load_zoxide(ctx: &AppContext) -> Vec<LauncherItem> {
                     display_path: display,
                 },
             })
-        })
-        .collect()
+        }));
+    items
 }
 
 fn ext_label(path: &str) -> String {

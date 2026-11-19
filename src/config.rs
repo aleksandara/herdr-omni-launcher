@@ -34,6 +34,17 @@ pub struct LauncherConfig {
     pub launch: LaunchConfig,
     pub layout: LayoutConfig,
     pub custom_actions: Vec<CustomActionConfig>,
+    pub projects: Vec<ProjectConfig>,
+}
+
+/// Declarative project entry (`[[projects]]` in `config.toml`) with optional startup recipe.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ProjectConfig {
+    pub name: String,
+    pub path: String,
+    pub startup_command: Option<String>,
+    pub spawn_agent: Option<String>,
 }
 
 /// User-defined action entry added via `[[custom_actions]]` in `config.toml`.
@@ -272,5 +283,27 @@ pane_strategy = "tilish"
         assert!(is_plugin_enabled_in_json(json, "herdr-tilish"));
         let disabled = r#"[{"plugin_id":"herdr-tilish","enabled":false}]"#;
         assert!(!is_plugin_enabled_in_json(disabled, "herdr-tilish"));
+    }
+
+    #[test]
+    fn deserializes_declarative_projects() {
+        let toml_str = r#"
+[[projects]]
+name = "api"
+path = "~/Projects/api"
+startup_command = "cargo watch -x run"
+spawn_agent = "claude api-agent"
+"#;
+        let cfg: LauncherConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(cfg.projects.len(), 1);
+        assert_eq!(cfg.projects[0].name, "api");
+        assert_eq!(
+            cfg.projects[0].startup_command.as_deref(),
+            Some("cargo watch -x run")
+        );
+        assert_eq!(
+            cfg.projects[0].spawn_agent.as_deref(),
+            Some("claude api-agent")
+        );
     }
 }
