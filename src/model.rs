@@ -320,13 +320,15 @@ pub enum ProcessSubMode {
     All,
     Ports,
     Running,
+    Containers,
 }
 
 impl ProcessSubMode {
-    pub const ALL: [ProcessSubMode; 3] = [
+    pub const ALL: [ProcessSubMode; 4] = [
         ProcessSubMode::All,
         ProcessSubMode::Ports,
         ProcessSubMode::Running,
+        ProcessSubMode::Containers,
     ];
 
     #[must_use]
@@ -335,6 +337,7 @@ impl ProcessSubMode {
             ProcessSubMode::All => "All",
             ProcessSubMode::Ports => "Listening Ports",
             ProcessSubMode::Running => "Processes",
+            ProcessSubMode::Containers => "Docker",
         }
     }
 
@@ -343,16 +346,18 @@ impl ProcessSubMode {
         match self {
             ProcessSubMode::All => ProcessSubMode::Ports,
             ProcessSubMode::Ports => ProcessSubMode::Running,
-            ProcessSubMode::Running => ProcessSubMode::All,
+            ProcessSubMode::Running => ProcessSubMode::Containers,
+            ProcessSubMode::Containers => ProcessSubMode::All,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            ProcessSubMode::All => ProcessSubMode::Running,
+            ProcessSubMode::All => ProcessSubMode::Containers,
             ProcessSubMode::Ports => ProcessSubMode::All,
             ProcessSubMode::Running => ProcessSubMode::Ports,
+            ProcessSubMode::Containers => ProcessSubMode::Running,
         }
     }
 }
@@ -381,6 +386,7 @@ pub enum ItemKind {
     Host,
     Port,
     Process,
+    Container,
     Session,
 }
 
@@ -505,6 +511,14 @@ pub enum ItemPayload {
         name: String,
         command: String,
     },
+    Container {
+        id: String,
+        name: String,
+        image: String,
+        status: String,
+        state: String,
+        ports: String,
+    },
     Session {
         name: String,
         running: bool,
@@ -600,6 +614,9 @@ pub enum ActionKind {
     KillPortProcess { force: bool },
     KillProcess { force: bool },
     CopyPid,
+    DockerExecIn(LaunchTarget),
+    DockerLogsIn(LaunchTarget),
+    DockerToggle { restart: bool },
     AttachSession,
     StopSession,
     DeleteSession,

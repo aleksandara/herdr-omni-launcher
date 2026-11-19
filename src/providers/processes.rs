@@ -26,10 +26,20 @@ pub fn load_processes(ctx: &AppContext, mode: ProcessSubMode) -> Vec<LauncherIte
             load_running_processes(&mut items);
             items
         }
+        ProcessSubMode::Containers => {
+            let mut items = Vec::new();
+            load_docker_containers(&mut items);
+            items
+        }
         ProcessSubMode::All => std::thread::scope(|s| {
             let h_ports = s.spawn(|| {
                 let mut v = Vec::new();
                 load_listening_ports(&mut v);
+                v
+            });
+            let h_containers = s.spawn(|| {
+                let mut v = Vec::new();
+                load_docker_containers(&mut v);
                 v
             });
             let h_procs = s.spawn(|| {
@@ -38,6 +48,7 @@ pub fn load_processes(ctx: &AppContext, mode: ProcessSubMode) -> Vec<LauncherIte
                 v
             });
             let mut out = h_ports.join().unwrap_or_default();
+            out.extend(h_containers.join().unwrap_or_default());
             out.extend(h_procs.join().unwrap_or_default());
             out
         }),
@@ -214,6 +225,105 @@ pub fn parse_ps_output(text: &str, items: &mut Vec<LauncherItem>) {
     }
 }
 
+fn load_docker_containers(items: &mut Vec<LauncherItem>) {
+    let Ok(out) = Command::new("docker")
+        .args(["ps", "-a", "--format", "json"])
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    parse_docker_ps_json(&String::from_utf8_lossy(&out.stdout), items);
+}
+
+pub fn parse_docker_ps_json(text: &str, items: &mut Vec<LauncherItem>) {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let id = val
+            .get("ID")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let name = val
+            .get("Names")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&id)
+            .to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let image = val
+            .get("Image")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let status = val
+            .get("Status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let state = val
+            .get("State")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let ports = val
+            .get("Ports")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let running = state.eq_ignore_ascii_case("running") || status.starts_with("Up ");
+
+        items.push(LauncherItem {
+            id: format!("docker:{id}"),
+            kind: ItemKind::Container,
+            title: format!("{name}  ({image})"),
+            subtitle: if ports.is_empty() {
+                status.clone()
+            } else {
+                format!("{status} · {ports}")
+            },
+            meta: if running {
+                "docker:up".to_string()
+            } else {
+                format!("docker:{}", if state.is_empty() { "stopped" } else { &state })
+            },
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some(if running { "●" } else { "○" }),
+            status_tone: if running {
+                StatusTone::Done
+            } else {
+                StatusTone::Muted
+            },
+            icon: "🐳".to_string(),
+            icon_color: None,
+            search_extra: format!("docker container {id} {name} {image} {status} {ports}"),
+            score_boost: if running { 20 } else { 5 },
+            payload: ItemPayload::Container {
+                id,
+                name,
+                image,
+                status,
+                state,
+                ports,
+            },
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +359,17 @@ postgres   9999 user   10u  IPv4 0x3    0t0  TCP 127.0.0.1:5432 (LISTEN)
         assert_eq!(items[1].status_tone, StatusTone::Working);
         assert_eq!(items[2].title, "python3  (pid 101)");
         assert_eq!(items[2].subtitle, "/usr/bin/python3 server.py --port 8000");
+    }
+
+    #[test]
+    fn parses_docker_ps_ndjson() {
+        let sample = r#"{"ID":"abc123def456","Names":"postgres-dev","Image":"postgres:16","Status":"Up 2 hours","State":"running","Ports":"0.0.0.0:5432->5432/tcp"}
+{"ID":"fff999000111","Names":"redis-old","Image":"redis:7","Status":"Exited (0) 3 days ago","State":"exited","Ports":""}"#;
+        let mut items = Vec::new();
+        parse_docker_ps_json(sample, &mut items);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "postgres-dev  (postgres:16)");
+        assert_eq!(items[0].status_tone, StatusTone::Done);
+        assert_eq!(items[1].status_tone, StatusTone::Muted);
     }
 }

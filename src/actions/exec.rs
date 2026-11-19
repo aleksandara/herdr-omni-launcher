@@ -212,6 +212,7 @@ pub fn execute_action(
                 ItemPayload::Tab { tab_id, .. } => tab_id.as_str(),
                 ItemPayload::Pane { pane_id, .. } => pane_id.as_str(),
                 ItemPayload::Host { target, .. } => target.as_str(),
+                ItemPayload::Container { id, .. } => id.as_str(),
                 _ => item.id.as_str(),
             };
             copy_to_clipboard(id);
@@ -548,6 +549,37 @@ pub fn execute_action(
                 _ => {}
             }
             Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::DockerExecIn(target) => {
+            if let ItemPayload::Container { id, .. } = &item.payload {
+                let esc = shell_escape(id);
+                let cmd = format!("docker exec -it {esc} sh -c 'command -v bash >/dev/null && exec bash || exec sh'");
+                return launch_command_at(ctx, target, &ctx.cwd, &cmd);
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::DockerLogsIn(target) => {
+            if let ItemPayload::Container { id, .. } = &item.payload {
+                let cmd = format!("docker logs -f --tail 100 {}", shell_escape(id));
+                return launch_command_at(ctx, target, &ctx.cwd, &cmd);
+            }
+            Ok(ExecOutcome::CloseLauncher)
+        }
+        ActionKind::DockerToggle { restart } => {
+            if let ItemPayload::Container { id, state, .. } = &item.payload {
+                let sub = if restart {
+                    "restart"
+                } else if state.eq_ignore_ascii_case("running") {
+                    "stop"
+                } else {
+                    "start"
+                };
+                run_checked(
+                    Command::new("docker").args([sub, id]),
+                    &format!("docker {sub}"),
+                )?;
+            }
+            Ok(ExecOutcome::StayOpen)
         }
         ActionKind::AttachSession => {
             if let ItemPayload::Session { name, .. } = &item.payload {

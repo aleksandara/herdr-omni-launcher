@@ -146,6 +146,11 @@ impl App {
                             ItemPayload::Process { .. } => {
                                 self.run_specific_action(ActionKind::KillProcess { force: false });
                             }
+                            ItemPayload::Container { .. } => {
+                                self.run_specific_action(ActionKind::DockerToggle {
+                                    restart: false,
+                                });
+                            }
                             _ => {}
                         }
                     }

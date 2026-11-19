@@ -779,6 +779,57 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
+        ItemPayload::Container { state, .. } => {
+            let running = state.eq_ignore_ascii_case("running");
+            vec![
+                ActionEntry {
+                    kind: ActionKind::DockerExecIn(LaunchTarget::Pane),
+                    label: "Shell into container (new pane)".into(),
+                    shortcut: "Enter",
+                    icon: "",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::DockerLogsIn(LaunchTarget::Pane),
+                    label: "Tail container logs (new pane)".into(),
+                    shortcut: "Ctrl+L",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::DockerExecIn(LaunchTarget::Tab),
+                    label: "Shell into container (new tab)".into(),
+                    shortcut: "Ctrl+T",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::DockerToggle { restart: true },
+                    label: "Restart container".into(),
+                    shortcut: "Ctrl+R",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::DockerToggle { restart: false },
+                    label: if running {
+                        "Stop container".into()
+                    } else {
+                        "Start container".into()
+                    },
+                    shortcut: "Ctrl+X",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CopyId,
+                    label: "Copy container ID".into(),
+                    shortcut: "Ctrl+Y",
+                    icon: "",
+                    is_default: false,
+                },
+            ]
+        }
         ItemPayload::Session { .. } => vec![
             ActionEntry {
                 kind: ActionKind::AttachSession,
@@ -913,7 +964,8 @@ fn item_context_tag(item: &LauncherItem) -> &'static str {
         | ItemPayload::HistoryCmd { .. }
         | ItemPayload::Host { .. }
         | ItemPayload::Port { .. }
-        | ItemPayload::Process { .. } => "command",
+        | ItemPayload::Process { .. }
+        | ItemPayload::Container { .. } => "command",
     }
 }
 

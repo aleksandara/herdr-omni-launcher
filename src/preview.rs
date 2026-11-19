@@ -141,6 +141,45 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 highlight_line: None,
             }
         }
+        ItemPayload::Container {
+            id,
+            name,
+            image,
+            status,
+            state,
+            ports,
+        } => {
+            let mut lines = vec![
+                Line::from(format!("Container: {name} ({id})")),
+                Line::from(format!("Image:     {image}")),
+                Line::from(format!("State:     {state} ({status})")),
+            ];
+            if !ports.is_empty() {
+                lines.push(Line::from(format!("Ports:     {ports}")));
+            }
+            lines.push(Line::default());
+            if let Ok(out) = Command::new("docker")
+                .args(["logs", "--tail", "80", id])
+                .output()
+            {
+                let combined = if out.stdout.is_empty() {
+                    String::from_utf8_lossy(&out.stderr)
+                } else {
+                    String::from_utf8_lossy(&out.stdout)
+                };
+                lines.extend(
+                    ansi::parse_ansi_lines(&combined)
+                        .into_iter()
+                        .take(MAX_PREVIEW_LINES),
+                );
+            }
+            PreviewContent {
+                title: format!("🐳 {name}"),
+                lines,
+                tail_to_bottom: true,
+                highlight_line: None,
+            }
+        }
         ItemPayload::Session {
             name,
             running,
