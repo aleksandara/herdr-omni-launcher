@@ -413,15 +413,15 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["pane", "send-text", "--", pane_id, text])
+        self.cli_run(&["pane", "send-text", pane_id, text])
     }
 
     pub fn pane_run(&self, pane_id: &str, command: &str) -> Result<()> {
-        self.cli_run(&["pane", "run", "--", pane_id, command])
+        self.cli_run(&["pane", "run", pane_id, command])
     }
 
     pub fn pane_send_keys(&self, pane_id: &str, keys: &str) -> Result<()> {
-        self.cli_run(&["pane", "send-keys", "--", pane_id, keys])
+        self.cli_run(&["pane", "send-keys", pane_id, keys])
     }
 
     pub fn pane_focus(&self, pane_id: &str) -> Result<()> {
@@ -481,7 +481,7 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["tab", "rename", "--", tab_id, label])
+        self.cli_run(&["tab", "rename", tab_id, label])
     }
 
     pub fn pane_rename(&self, pane_id: &str, label: &str) -> Result<()> {
@@ -491,7 +491,7 @@ impl HerdrClient {
         {
             return Ok(());
         }
-        self.cli_run(&["pane", "rename", "--", pane_id, label])
+        self.cli_run(&["pane", "rename", pane_id, label])
     }
 
     pub fn pane_split(&self, pane_id: Option<&str>, direction: &str, cwd: &Path) -> Result<String> {
@@ -588,7 +588,7 @@ impl HerdrClient {
     }
 
     pub fn agent_start(&self, name: &str, kind: &str, pane_id: &str) -> Result<()> {
-        self.cli_run(&["agent", "start", "--kind", kind, "--pane", pane_id, "--", name])
+        self.cli_run(&["agent", "start", name, "--kind", kind, "--pane", pane_id])
     }
 
     pub fn send_prompt_to_pane(&self, pane_id: &str, prompt: &str) -> Result<()> {
