@@ -1,6 +1,6 @@
 //! Main split-pane body renderer (item list + live preview).
 
-use super::{UiRegions, UiState, compute_scroll_offset};
+use super::{PreviewSelection, UiRegions, UiState, compute_scroll_offset};
 use crate::model::{ItemKind, LauncherItem, StatusTone};
 use crate::theme::Theme;
 use ratatui::Frame;
@@ -284,6 +284,7 @@ fn render_preview(
         state.preview.lines.clone()
     };
 
+    let inner = block.inner(area);
     let para = Paragraph::new(lines)
         .block(block)
         .style(Style::default().fg(t.text).bg(t.panel_bg))
@@ -291,6 +292,91 @@ fn render_preview(
         .wrap(Wrap { trim: false });
 
     frame.render_widget(para, area);
+
+    regions.preview_inner_area = inner;
+    let buf = frame.buffer_mut();
+    regions.preview_rows.clear();
+    for y in inner.y..inner.bottom() {
+        let mut row_cells = Vec::with_capacity(inner.width as usize);
+        for x in inner.x..inner.right() {
+            if let Some(cell) = buf.cell((x, y)) {
+                if cell.symbol().is_empty() {
+                    row_cells.push(None);
+                } else {
+                    row_cells.push(Some(cell.symbol().to_string()));
+                }
+            } else {
+                row_cells.push(None);
+            }
+        }
+        regions.preview_rows.push(row_cells);
+    }
+
+    if let Some(sel) = state.preview_selection {
+        let (start, end) = sel.normalized();
+        if start != end && inner.width > 0 && inner.height > 0 {
+            let max_x = inner.right().saturating_sub(1);
+            for y in inner.y..inner.bottom() {
+                if y < start.1 || y > end.1 {
+                    continue;
+                }
+                let x_start = if y == start.1 { start.0.max(inner.x) } else { inner.x };
+                let x_end = if y == end.1 { end.0.min(max_x) } else { max_x };
+                for x in x_start..=x_end {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_bg(t.accent).set_fg(t.panel_bg);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Extract selected text from the rendered preview cell grid.
+#[must_use]
+pub fn extract_preview_selection(
+    rows: &[Vec<Option<String>>],
+    inner: Rect,
+    sel: PreviewSelection,
+) -> String {
+    let (start, end) = sel.normalized();
+    if start == end || rows.is_empty() || inner.width == 0 || inner.height == 0 {
+        return String::new();
+    }
+    let start_row = start.1.saturating_sub(inner.y) as usize;
+    let end_row = (end.1.saturating_sub(inner.y) as usize).min(rows.len().saturating_sub(1));
+    if start_row >= rows.len() {
+        return String::new();
+    }
+
+    let mut out_lines = Vec::with_capacity(end_row - start_row + 1);
+    for (r_idx, row_cells) in rows.iter().enumerate().take(end_row + 1).skip(start_row) {
+        if row_cells.is_empty() {
+            out_lines.push(String::new());
+            continue;
+        }
+        let max_col = row_cells.len().saturating_sub(1);
+        let col_start = if r_idx == start_row {
+            (start.0.saturating_sub(inner.x) as usize).min(max_col)
+        } else {
+            0
+        };
+        let col_end = if r_idx == end_row {
+            (end.0.saturating_sub(inner.x) as usize).min(max_col)
+        } else {
+            max_col
+        };
+        if col_start > col_end {
+            out_lines.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for sym in row_cells[col_start..=col_end].iter().flatten() {
+            line.push_str(sym);
+        }
+        out_lines.push(line.trim_end().to_string());
+    }
+    out_lines.join("\n")
 }
 
 
@@ -341,5 +427,55 @@ fn tone_color(tone: StatusTone, t: &Theme) -> Color {
         StatusTone::Idle => t.teal,
         StatusTone::Accent => t.accent,
         StatusTone::Muted => t.overlay1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row_from_str(s: &str, width: usize) -> Vec<Option<String>> {
+        let mut out: Vec<Option<String>> = s.chars().map(|c| Some(c.to_string())).collect();
+        while out.len() < width {
+            out.push(Some(" ".to_string()));
+        }
+        out
+    }
+
+    #[test]
+    fn extract_preview_selection_single_and_multiline() {
+        let inner = Rect::new(10, 5, 20, 3);
+        let rows = vec![
+            row_from_str("hello world", 20),
+            row_from_str("second line", 20),
+            row_from_str("third line", 20),
+        ];
+
+        // Single-line forward selection: "world"
+        let sel = PreviewSelection {
+            anchor: (16, 5),
+            head: (20, 5),
+            active: false,
+        };
+        assert_eq!(extract_preview_selection(&rows, inner, sel), "world");
+
+        // Backward (right-to-left, bottom-to-top) multi-line selection
+        let sel_rev = PreviewSelection {
+            anchor: (15, 6),
+            head: (16, 5),
+            active: false,
+        };
+        assert_eq!(
+            extract_preview_selection(&rows, inner, sel_rev),
+            "world\nsecond"
+        );
+
+        // Click without drag returns empty
+        let click = PreviewSelection {
+            anchor: (12, 5),
+            head: (12, 5),
+            active: false,
+        };
+        assert_eq!(extract_preview_selection(&rows, inner, click), "");
     }
 }

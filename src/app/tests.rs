@@ -107,6 +107,7 @@ use std::path::PathBuf;
             show_preview: false,
             preview: PreviewContent::default(),
             preview_scroll: None,
+            preview_selection: None,
             preview_gen: 0,
             preview_cache: HashMap::new(),
             preview_tx,
@@ -278,4 +279,47 @@ use std::path::PathBuf;
         assert_eq!(app.selected, 3);
         app.jump_to_next_blocked_agent();
         assert_eq!(app.selected, 1);
+    }
+
+    #[test]
+    fn preview_mouse_drag_selects_and_scroll_clears() {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let mut app = test_app(TabId::Files);
+        app.show_preview = true;
+        app.regions.preview_inner_area = Rect::new(50, 4, 30, 10);
+        app.regions.preview_rows = vec![
+            "fn main() { println!(\"hi\"); }"
+                .chars()
+                .map(|c| Some(c.to_string()))
+                .collect(),
+        ];
+
+        let ev = |kind, column, row| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        // Click without drag clears selection
+        app.handle_mouse(ev(MouseEventKind::Down(MouseButton::Left), 53, 4));
+        assert!(app.preview_selection.is_some());
+        app.handle_mouse(ev(MouseEventKind::Up(MouseButton::Left), 53, 4));
+        assert!(app.preview_selection.is_none());
+
+        // Drag selection copies and sets status_message
+        app.handle_mouse(ev(MouseEventKind::Down(MouseButton::Left), 53, 4));
+        app.handle_mouse(ev(MouseEventKind::Drag(MouseButton::Left), 58, 4));
+        app.handle_mouse(ev(MouseEventKind::Up(MouseButton::Left), 58, 4));
+        let sel = app.preview_selection.expect("selection should remain highlighted");
+        assert!(!sel.active);
+        assert_eq!(sel.anchor, (53, 4));
+        assert_eq!(sel.head, (58, 4));
+        assert!(app.status_message.as_deref().unwrap_or("").contains("Copied 6 chars"));
+
+        // Scrolling preview clears selection
+        app.scroll_preview(3);
+        assert!(app.preview_selection.is_none());
     }

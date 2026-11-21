@@ -276,7 +276,7 @@ pub(super) fn expand_home_var(s: &str, home: &str) -> String {
     out
 }
 
-pub(super) fn copy_to_clipboard(text: &str) {
+pub(crate) fn copy_to_clipboard(text: &str) {
     let cmds: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
     } else {

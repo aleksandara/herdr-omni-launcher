@@ -4,7 +4,7 @@ use super::App;
 use crate::model::{
     ActionKind, FileSubMode, GitSubMode, ItemPayload, ProcessSubMode, ScopeFilter, TabId,
 };
-use crate::ui::compute_scroll_offset;
+use crate::ui::{PreviewSelection, compute_scroll_offset, extract_preview_selection};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::time::Instant;
 
@@ -323,6 +323,21 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
+                if !self.actions_open
+                    && self.show_preview
+                    && self.regions.preview_inner_area.width > 0
+                    && self.regions.preview_inner_area.height > 0
+                    && rect_contains(self.regions.preview_inner_area, col, row)
+                {
+                    self.preview_selection = Some(PreviewSelection {
+                        anchor: (col, row),
+                        head: (col, row),
+                        active: true,
+                    });
+                    self.status_message = None;
+                    return;
+                }
+                self.preview_selection = None;
                 if self.actions_open {
                     if rect_contains(self.regions.action_list_area, col, row) {
                         let idx = self.regions.action_scroll_offset
@@ -390,6 +405,49 @@ impl App {
                     }
                 }
             }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(sel) = &mut self.preview_selection
+                    && sel.active
+                    && self.regions.preview_inner_area.width > 0
+                    && self.regions.preview_inner_area.height > 0
+                {
+                    sel.head = clamp_to_rect(self.regions.preview_inner_area, col, row);
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(mut sel) = self.preview_selection
+                    && sel.active
+                {
+                    if self.regions.preview_inner_area.width > 0
+                        && self.regions.preview_inner_area.height > 0
+                    {
+                        sel.head = clamp_to_rect(self.regions.preview_inner_area, col, row);
+                    }
+                    sel.active = false;
+                    if sel.anchor == sel.head {
+                        self.preview_selection = None;
+                    } else {
+                        let text = extract_preview_selection(
+                            &self.regions.preview_rows,
+                            self.regions.preview_inner_area,
+                            sel,
+                        );
+                        if text.is_empty() {
+                            self.preview_selection = None;
+                        } else {
+                            crate::actions::copy_to_clipboard(&text);
+                            let chars = text.chars().count();
+                            let lines = text.lines().count();
+                            self.status_message = Some(if lines > 1 {
+                                format!("Copied {lines} lines ({chars} chars)")
+                            } else {
+                                format!("Copied {chars} chars")
+                            });
+                            self.preview_selection = Some(sel);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -402,6 +460,7 @@ impl App {
         self.active_tab = tab;
         self.actions_open = false;
         self.scope_filter = ScopeFilter::None;
+        self.preview_selection = None;
         self.marked_ids.clear();
         self.activate_current_tab();
     }
@@ -517,13 +576,20 @@ impl App {
         }
     }
 
-    fn scroll_preview(&mut self, delta: isize) {
+    pub(super) fn scroll_preview(&mut self, delta: isize) {
         let base = self.preview_scroll.unwrap_or(self.regions.preview_scroll);
         let max_scroll = self.regions.preview_max_scroll;
         let next = (base as isize + delta).clamp(0, max_scroll as isize) as u16;
         self.preview_scroll = Some(next);
+        self.preview_selection = None;
     }
 
+}
+
+fn clamp_to_rect(r: ratatui::layout::Rect, col: u16, row: u16) -> (u16, u16) {
+    let x = col.clamp(r.x, r.right().saturating_sub(1));
+    let y = row.clamp(r.y, r.bottom().saturating_sub(1));
+    (x, y)
 }
 
 fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {

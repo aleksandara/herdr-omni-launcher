@@ -15,7 +15,7 @@ use crate::mru::MruStore;
 use crate::preview::{PreviewContent, load_preview};
 use crate::providers;
 use crate::theme::Theme;
-use crate::ui::{self, UiRegions, UiState, VisibleRow};
+use crate::ui::{self, PreviewSelection, UiRegions, UiState, VisibleRow};
 use anyhow::Result;
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use crossterm::execute;
@@ -89,6 +89,7 @@ pub struct App {
     show_preview: bool,
     preview: PreviewContent,
     preview_scroll: Option<u16>,
+    preview_selection: Option<PreviewSelection>,
     preview_gen: u64,
     preview_cache: HashMap<String, PreviewContent>,
     preview_tx: Sender<PreviewResult>,
@@ -165,6 +166,7 @@ impl App {
             show_preview,
             preview: PreviewContent::default(),
             preview_scroll: None,
+            preview_selection: None,
             preview_gen: 0,
             preview_cache: HashMap::new(),
             preview_tx,
@@ -265,6 +267,7 @@ impl App {
                     show_preview: self.show_preview,
                     preview: &self.preview,
                     preview_scroll: self.preview_scroll,
+                    preview_selection: self.preview_selection,
                     actions_open: self.actions_open,
                     action_query: &self.action_query,
                     actions: &self.filtered_actions,
@@ -635,6 +638,7 @@ impl App {
             return;
         }
         self.preview_scroll = None;
+        self.preview_selection = None;
         let Some(item) = self.selected_item().cloned() else {
             self.preview = PreviewContent::default();
             return;

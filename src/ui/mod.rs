@@ -15,6 +15,27 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::collections::HashSet;
 
+pub use body::extract_preview_selection;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewSelection {
+    pub anchor: (u16, u16),
+    pub head: (u16, u16),
+    pub active: bool,
+}
+
+impl PreviewSelection {
+    /// Return `(start, end)` ordered top-to-bottom, left-to-right.
+    #[must_use]
+    pub fn normalized(self) -> ((u16, u16), (u16, u16)) {
+        if (self.anchor.1, self.anchor.0) <= (self.head.1, self.head.0) {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VisibleRow {
     pub item_idx: usize,
@@ -32,6 +53,8 @@ pub struct UiRegions {
     pub list_area: Rect,
     pub list_scroll_offset: usize,
     pub preview_area: Rect,
+    pub preview_inner_area: Rect,
+    pub preview_rows: Vec<Vec<Option<String>>>,
     pub preview_scroll: u16,
     pub preview_max_scroll: u16,
     pub preview_toggle: Rect,
@@ -65,6 +88,7 @@ pub struct UiState<'a> {
     pub show_preview: bool,
     pub preview: &'a PreviewContent,
     pub preview_scroll: Option<u16>,
+    pub preview_selection: Option<PreviewSelection>,
     pub actions_open: bool,
     pub action_query: &'a str,
     pub actions: &'a [ActionEntry],
@@ -501,6 +525,7 @@ mod tests {
             show_preview: true,
             preview: &preview,
             preview_scroll: None,
+            preview_selection: None,
             actions_open: false,
             action_query: "",
             actions: &[],
@@ -559,6 +584,7 @@ mod tests {
                 show_preview: false,
                 preview: &preview,
                 preview_scroll: None,
+                preview_selection: None,
                 actions_open: true,
                 action_query: "",
                 actions: &actions,
@@ -608,6 +634,7 @@ mod tests {
             show_preview: true,
             preview: &preview,
             preview_scroll: None,
+            preview_selection: None,
             actions_open: false,
             action_query: "",
             actions: &[],
