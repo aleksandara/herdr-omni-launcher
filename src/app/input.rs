@@ -30,21 +30,19 @@ impl App {
             return;
         }
 
-        // Alt+1..8 jumps to tabs directly; Alt+Up/Down scrolls preview
+        // Alt+1..9,0 jumps to visible tabs by position; Alt+Up/Down scrolls preview
         if key.modifiers.contains(KeyModifiers::ALT) {
             match key.code {
                 KeyCode::Up => return self.scroll_preview(-4),
                 KeyCode::Down => return self.scroll_preview(4),
-                KeyCode::Char('1') => return self.switch_tab(TabId::All),
-                KeyCode::Char('2') => return self.switch_tab(TabId::Commands),
-                KeyCode::Char('3') => return self.switch_tab(TabId::Agents),
-                KeyCode::Char('4') => return self.switch_tab(TabId::Files),
-                KeyCode::Char('5') => return self.switch_tab(TabId::Search),
-                KeyCode::Char('6') => return self.switch_tab(TabId::History),
-                KeyCode::Char('7') => return self.switch_tab(TabId::Git),
-                KeyCode::Char('8') => return self.switch_tab(TabId::Hosts),
-                KeyCode::Char('9') => return self.switch_tab(TabId::Processes),
-                KeyCode::Char('0') => return self.switch_tab(TabId::Sources),
+                KeyCode::Char(c @ ('1'..='9' | '0')) => {
+                    let idx = if c == '0' { 9 } else { (c as usize) - ('1' as usize) };
+                    let tabs = TabId::enabled_tabs(&self.ctx.config);
+                    if let Some(&tab) = tabs.get(idx) {
+                        self.switch_tab(tab);
+                    }
+                    return;
+                }
                 KeyCode::Char('a') if matches!(self.active_tab, TabId::Agents | TabId::All) => {
                     return self.run_specific_action(ActionKind::ApproveAgent);
                 }
@@ -476,7 +474,7 @@ impl App {
     }
 
     pub(super) fn switch_file_mode(&mut self, mode: FileSubMode) {
-        if self.file_mode == mode || !mode.is_enabled(&self.ctx.config) {
+        if self.file_mode == mode || !mode.is_enabled(&self.ctx.config, &self.ctx.tools) {
             return;
         }
         self.file_mode = mode;
@@ -484,7 +482,7 @@ impl App {
     }
 
     fn switch_git_mode(&mut self, mode: GitSubMode) {
-        if self.git_mode == mode {
+        if self.git_mode == mode || !mode.is_enabled(&self.ctx.tools) {
             return;
         }
         self.git_mode = mode;
@@ -492,7 +490,7 @@ impl App {
     }
 
     fn switch_process_mode(&mut self, mode: ProcessSubMode) {
-        if self.process_mode == mode {
+        if self.process_mode == mode || !mode.is_enabled(&self.ctx.tools) {
             return;
         }
         self.process_mode = mode;
@@ -516,12 +514,17 @@ impl App {
                     && item.has_children
                 {
                     self.collapsed_keys.insert(key);
-                    self.refilter();
+                    self.refilter_preserving_selection();
                 }
             }
-            TabId::Files => self.switch_file_mode(self.file_mode.prev_enabled(&self.ctx.config)),
-            TabId::Git => self.switch_git_mode(self.git_mode.prev()),
-            TabId::Processes => self.switch_process_mode(self.process_mode.prev()),
+            TabId::Files => self.switch_file_mode(
+                self.file_mode
+                    .prev_enabled(&self.ctx.config, &self.ctx.tools),
+            ),
+            TabId::Git => self.switch_git_mode(self.git_mode.prev_enabled(&self.ctx.tools)),
+            TabId::Processes => {
+                self.switch_process_mode(self.process_mode.prev_enabled(&self.ctx.tools));
+            }
             TabId::Sources => {
                 let len = self.ctx.config.custom_sources.len();
                 if len > 0 {
@@ -541,12 +544,17 @@ impl App {
                     && item.has_children
                 {
                     self.collapsed_keys.remove(&key);
-                    self.refilter();
+                    self.refilter_preserving_selection();
                 }
             }
-            TabId::Files => self.switch_file_mode(self.file_mode.next_enabled(&self.ctx.config)),
-            TabId::Git => self.switch_git_mode(self.git_mode.next()),
-            TabId::Processes => self.switch_process_mode(self.process_mode.next()),
+            TabId::Files => self.switch_file_mode(
+                self.file_mode
+                    .next_enabled(&self.ctx.config, &self.ctx.tools),
+            ),
+            TabId::Git => self.switch_git_mode(self.git_mode.next_enabled(&self.ctx.tools)),
+            TabId::Processes => {
+                self.switch_process_mode(self.process_mode.next_enabled(&self.ctx.tools));
+            }
             TabId::Sources => {
                 let len = self.ctx.config.custom_sources.len();
                 if len > 0 {

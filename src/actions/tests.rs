@@ -5,15 +5,31 @@ use super::shell::{
     paste_string_for_item, render_custom_command, shell_escape,
 };
 use super::*;
-use crate::config::{LaunchTarget, LauncherConfig, PaneStrategy};
+use crate::config::{LaunchTarget, LauncherConfig, PaneStrategy, ResolvedTools};
 use crate::herdr::HerdrClient;
 use crate::model::{ActionKind, AppContext, ItemKind, ItemPayload, LauncherItem, StatusTone};
 use std::path::{Path, PathBuf};
+
+    fn test_tools_with_hunk() -> ResolvedTools {
+        ResolvedTools {
+            editor: "fresh".into(),
+            diff_tool: Some("hunk".into()),
+            git_ui: Some("lazygit".into()),
+            file_browser: Some("yazi".into()),
+            finder: "fd".into(),
+            grep: "rg".into(),
+            default_agent: "claude".into(),
+            has_gh: true,
+            has_docker: true,
+            has_zoxide: true,
+        }
+    }
 
     fn test_ctx(is_agent_pane: bool) -> AppContext {
         AppContext {
             client: HerdrClient::from_env(),
             config: LauncherConfig::default(),
+            tools: test_tools_with_hunk(),
             caller_pane_id: Some("w1:p1".into()),
             caller_workspace_id: Some("w1".into()),
             cwd: PathBuf::from("/repo"),
@@ -131,6 +147,61 @@ use std::path::{Path, PathBuf};
     }
 
     #[test]
+    fn plain_git_fallback_works_without_hunk_or_lazygit() {
+        let mut ctx = test_ctx(false);
+        ctx.tools = ResolvedTools::default();
+
+        let staged = make_item(
+            ItemKind::GitFile,
+            ItemPayload::GitFile {
+                path: PathBuf::from("/repo/src/main.rs"),
+                rel_path: "src/main.rs".into(),
+                status_code: "M".into(),
+                staged: true,
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        assert_eq!(
+            execute_action(
+                &ctx,
+                &staged,
+                ActionKind::OpenHunkFileDiffIn(LaunchTarget::Popup)
+            )
+            .unwrap(),
+            ExecOutcome::RunInCurrentTerminal(
+                "cd /repo && git diff --color=always --staged -- src/main.rs | less -R".into()
+            )
+        );
+
+        let untracked = make_item(
+            ItemKind::GitFile,
+            ItemPayload::GitFile {
+                path: PathBuf::from("/repo/new.rs"),
+                rel_path: "new.rs".into(),
+                status_code: "??".into(),
+                staged: false,
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        assert_eq!(
+            execute_action(
+                &ctx,
+                &untracked,
+                ActionKind::OpenHunkFileDiffIn(LaunchTarget::Popup)
+            )
+            .unwrap(),
+            ExecOutcome::RunInCurrentTerminal("cd /repo && less -R -- new.rs".into())
+        );
+
+        // Optional TUI actions are hidden in catalog when not installed.
+        let actions = actions_for_item(&staged, &ctx.config, &ctx.tools);
+        assert!(!actions
+            .iter()
+            .any(|a| matches!(a.kind, ActionKind::OpenLazygitIn(_))));
+        assert!(actions[0].label.contains("git diff"));
+    }
+
+    #[test]
     fn batch_paste_and_hunk_diff_work_for_multiple_items() {
         let a = make_item(
             ItemKind::File,
@@ -189,7 +260,7 @@ use std::path::{Path, PathBuf};
                 display_path: "src".into(),
             },
         );
-        let actions = actions_for_item(&dir, &cfg);
+        let actions = actions_for_item(&dir, &cfg, &test_tools_with_hunk());
         assert!(actions.iter().any(|a| a.kind == ActionKind::NewPaneInDir));
         assert!(!actions.iter().any(|a| a.kind == ActionKind::SplitPaneRightInDir));
     }
@@ -218,10 +289,11 @@ use std::path::{Path, PathBuf};
                 display_path: "a.rs".into(),
             },
         );
-        assert!(actions_for_item(&dir, &cfg)
+        let tools = test_tools_with_hunk();
+        assert!(actions_for_item(&dir, &cfg, &tools)
             .iter()
             .any(|a| a.label == "Open in yazi"));
-        assert!(!actions_for_item(&file, &cfg)
+        assert!(!actions_for_item(&file, &cfg, &tools)
             .iter()
             .any(|a| a.label == "Open in yazi"));
 
@@ -319,7 +391,7 @@ use std::path::{Path, PathBuf};
                 cwd: PathBuf::from("/repo"),
             },
         );
-        let pane_actions = actions_for_item(&pane, &cfg);
+        let pane_actions = actions_for_item(&pane, &cfg, &ResolvedTools::default());
         assert!(pane_actions.iter().any(|a| a.kind == ActionKind::ZoomPane));
         assert!(pane_actions
             .iter()
@@ -339,7 +411,7 @@ use std::path::{Path, PathBuf};
                 target: "dev@box".into(),
             },
         );
-        let host_actions = actions_for_item(&host, &cfg);
+        let host_actions = actions_for_item(&host, &cfg, &ResolvedTools::default());
         assert!(host_actions
             .iter()
             .any(|a| a.kind == ActionKind::ReconnectHost));
@@ -354,7 +426,7 @@ use std::path::{Path, PathBuf};
                 branch: "feat/x".into(),
             },
         );
-        let wt_actions = actions_for_item(&wt, &cfg);
+        let wt_actions = actions_for_item(&wt, &cfg, &ResolvedTools::default());
         assert!(wt_actions
             .iter()
             .any(|a| a.kind == ActionKind::OpenHerdrWorktree));
@@ -374,7 +446,7 @@ use std::path::{Path, PathBuf};
                 git_root: PathBuf::from("/repo"),
             },
         );
-        let stash_actions = actions_for_item(&stash, &cfg);
+        let stash_actions = actions_for_item(&stash, &cfg, &ResolvedTools::default());
         assert!(stash_actions
             .iter()
             .any(|a| a.kind == ActionKind::ApplyStash));
@@ -392,7 +464,7 @@ use std::path::{Path, PathBuf};
                 address: "*:3000".into(),
             },
         );
-        let port_actions = actions_for_item(&port, &cfg);
+        let port_actions = actions_for_item(&port, &cfg, &ResolvedTools::default());
         assert!(port_actions
             .iter()
             .any(|a| a.kind == ActionKind::OpenPortUrl));
@@ -412,7 +484,7 @@ use std::path::{Path, PathBuf};
                 command: "node server.js".into(),
             },
         );
-        let proc_actions = actions_for_item(&proc_item, &cfg);
+        let proc_actions = actions_for_item(&proc_item, &cfg, &ResolvedTools::default());
         assert!(proc_actions.iter().any(|a| a.kind == ActionKind::CopyPid));
         assert!(proc_actions
             .iter()
@@ -429,7 +501,7 @@ use std::path::{Path, PathBuf};
                 is_default: false,
             },
         );
-        let session_actions = actions_for_item(&session, &cfg);
+        let session_actions = actions_for_item(&session, &cfg, &ResolvedTools::default());
         assert!(session_actions
             .iter()
             .any(|a| a.kind == ActionKind::AttachSession));
@@ -455,7 +527,7 @@ use std::path::{Path, PathBuf};
                 display_path: "/repo".into(),
             },
         );
-        let dir_actions = actions_for_item(&dir, &cfg);
+        let dir_actions = actions_for_item(&dir, &cfg, &ResolvedTools::default());
         assert!(dir_actions
             .iter()
             .any(|a| a.kind == ActionKind::SpawnAgent(LaunchTarget::Pane)));
@@ -468,7 +540,7 @@ use std::path::{Path, PathBuf};
                 cwd: PathBuf::from("/repo"),
             },
         );
-        let pane_actions = actions_for_item(&pane, &cfg);
+        let pane_actions = actions_for_item(&pane, &cfg, &ResolvedTools::default());
         assert!(pane_actions
             .iter()
             .any(|a| a.kind == ActionKind::PromptAgent));

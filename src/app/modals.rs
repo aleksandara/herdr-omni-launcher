@@ -77,7 +77,7 @@ impl App {
         let Some(item) = self.selected_item() else {
             return;
         };
-        self.all_actions = actions_for_item(item, &self.ctx.config);
+        self.all_actions = actions_for_item(item, &self.ctx.config, &self.ctx.tools);
         self.action_query.clear();
         self.filtered_actions = self.all_actions.clone();
         self.action_selected = 0;
@@ -139,7 +139,7 @@ impl App {
         let Some(item) = self.selected_item().cloned() else {
             return;
         };
-        let default_kind = actions_for_item(&item, &self.ctx.config)
+        let default_kind = actions_for_item(&item, &self.ctx.config, &self.ctx.tools)
             .into_iter()
             .find(|a| a.is_default)
             .map(|a| a.kind);
@@ -262,7 +262,7 @@ impl App {
             cwd,
             target,
             workspace_id,
-            input: "claude".to_string(),
+            input: self.ctx.tools.default_agent.clone(),
         });
     }
 
@@ -381,7 +381,7 @@ impl App {
                 if !self.collapsed_keys.remove(&key) {
                     self.collapsed_keys.insert(key);
                 }
-                self.refilter();
+                self.refilter_preserving_selection();
             }
             return;
         }

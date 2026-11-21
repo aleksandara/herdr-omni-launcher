@@ -48,7 +48,7 @@ pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
         let h_git_st = s.spawn(|| git::load_git(ctx, GitSubMode::Status));
         let h_git_br = s.spawn(|| git::load_git(ctx, GitSubMode::Branches));
         let h_zox = s.spawn(|| {
-            if ctx.config.features.zoxide {
+            if ctx.config.features.zoxide && ctx.tools.has_zoxide {
                 files::load_files(ctx, FileSubMode::Zoxide)
             } else {
                 files::load_configured_projects(ctx)

@@ -27,19 +27,25 @@ pub fn load_processes(ctx: &AppContext, mode: ProcessSubMode) -> Vec<LauncherIte
             items
         }
         ProcessSubMode::Containers => {
+            if !ctx.tools.has_docker {
+                return Vec::new();
+            }
             let mut items = Vec::new();
             load_docker_containers(&mut items);
             items
         }
         ProcessSubMode::All => std::thread::scope(|s| {
+            let has_docker = ctx.tools.has_docker;
             let h_ports = s.spawn(|| {
                 let mut v = Vec::new();
                 load_listening_ports(&mut v);
                 v
             });
-            let h_containers = s.spawn(|| {
+            let h_containers = s.spawn(move || {
                 let mut v = Vec::new();
-                load_docker_containers(&mut v);
+                if has_docker {
+                    load_docker_containers(&mut v);
+                }
                 v
             });
             let h_procs = s.spawn(|| {
@@ -56,16 +62,82 @@ pub fn load_processes(ctx: &AppContext, mode: ProcessSubMode) -> Vec<LauncherIte
 }
 
 pub fn load_listening_ports(items: &mut Vec<LauncherItem>) {
-    let Ok(out) = Command::new("lsof")
+    if let Ok(out) = Command::new("lsof")
         .args(["-iTCP", "-sTCP:LISTEN", "-nP"])
         .output()
-    else {
-        return;
-    };
-    if !out.status.success() && out.stdout.is_empty() {
+        && (out.status.success() || !out.stdout.is_empty())
+    {
+        parse_lsof_ports(&String::from_utf8_lossy(&out.stdout), items);
         return;
     }
-    parse_lsof_ports(&String::from_utf8_lossy(&out.stdout), items);
+    // Linux fallback when `lsof` is not installed.
+    if let Ok(out) = Command::new("ss").args(["-tlnp"]).output()
+        && out.status.success()
+    {
+        parse_ss_ports(&String::from_utf8_lossy(&out.stdout), items);
+    }
+}
+
+pub fn parse_ss_ports(text: &str, items: &mut Vec<LauncherItem>) {
+    let mut seen: HashSet<(u16, String)> = HashSet::new();
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let addr = cols[3];
+        let Some((_, port_str)) = addr.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(port) = port_str.parse::<u16>() else {
+            continue;
+        };
+        let proc_col = cols.get(5..).map(|s| s.join(" ")).unwrap_or_default();
+        let process = proc_col
+            .split('"')
+            .nth(1)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .to_string();
+        let pid = proc_col
+            .split("pid=")
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+            .unwrap_or("")
+            .to_string();
+        if !seen.insert((port, pid.clone())) {
+            continue;
+        }
+        items.push(LauncherItem {
+            id: format!("port:{port}:{pid}"),
+            kind: ItemKind::Port,
+            title: format!(":{port}  {process}"),
+            subtitle: if pid.is_empty() {
+                addr.to_string()
+            } else {
+                format!("pid {pid} · {addr}")
+            },
+            meta: "port".to_string(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: Some("●"),
+            status_tone: StatusTone::Done,
+            icon: "🔌".to_string(),
+            icon_color: None,
+            search_extra: format!("port {port} {process} {pid} {addr} localhost:{port}"),
+            score_boost: 25,
+            payload: ItemPayload::Port {
+                port,
+                pid,
+                process,
+                address: addr.to_string(),
+            },
+        });
+    }
 }
 
 pub fn parse_lsof_ports(text: &str, items: &mut Vec<LauncherItem>) {
@@ -340,6 +412,21 @@ postgres   9999 user   10u  IPv4 0x3    0t0  TCP 127.0.0.1:5432 (LISTEN)
         parse_lsof_ports(sample, &mut items);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, ":3000  node");
+        assert_eq!(items[1].title, ":5432  postgres");
+    }
+
+    #[test]
+    fn parses_ss_listening_ports() {
+        let sample = "\
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+LISTEN 0      511          0.0.0.0:8080      0.0.0.0:*    users:((\"nginx\",pid=4242,fd=6))
+LISTEN 0      128             [::]:5432         [::]:*    users:((\"postgres\",pid=9001,fd=7))
+";
+        let mut items = Vec::new();
+        parse_ss_ports(sample, &mut items);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, ":8080  nginx");
+        assert_eq!(items[0].subtitle, "pid 4242 · 0.0.0.0:8080");
         assert_eq!(items[1].title, ":5432  postgres");
     }
 

@@ -72,7 +72,9 @@ pub struct UiState<'a> {
     pub file_mode: FileSubMode,
     pub enabled_file_modes: &'a [FileSubMode],
     pub git_mode: GitSubMode,
+    pub enabled_git_modes: &'a [GitSubMode],
     pub process_mode: ProcessSubMode,
+    pub enabled_process_modes: &'a [ProcessSubMode],
     pub source_idx: usize,
     pub custom_source_names: &'a [String],
     pub scope_filter: ScopeFilter,
@@ -249,7 +251,7 @@ fn render_sub_bar(
             }
         }
         TabId::Git => {
-            for mode in GitSubMode::ALL {
+            for &mode in state.enabled_git_modes {
                 let active = mode == state.git_mode;
                 let text = format!(" {} ", mode.label());
                 let width = text.chars().count() as u16;
@@ -270,7 +272,7 @@ fn render_sub_bar(
             }
         }
         TabId::Processes => {
-            for mode in ProcessSubMode::ALL {
+            for &mode in state.enabled_process_modes {
                 let active = mode == state.process_mode;
                 let text = format!(" {} ", mode.label());
                 let width = Span::raw(&text).width() as u16;
@@ -369,9 +371,9 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
                 "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home · @agent"
             }
             (TabId::Files, _) => "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home",
-            (TabId::Search, _) => "  Type 2+ chars to grep with rg",
+            (TabId::Search, _) => "  Type 2+ chars to grep code (% for panes)",
             (TabId::History, _) => "  Type to filter shell history · Enter paste",
-            (TabId::Git, _) => "  + staged · ~ unstaged · Enter hunk · ^K actions",
+            (TabId::Git, _) => "  + staged · ~ unstaged · Enter diff · ^K actions",
             (TabId::Hosts, _) => "  Type to filter remote hosts · Enter attach",
             (TabId::Processes, _) => "  Filter ports & processes · ←/→ sub-mode · ^X terminate",
             (TabId::Sources, _) => "  Filter custom source · ←/→ switch source · Enter run",
@@ -509,7 +511,9 @@ mod tests {
             file_mode: FileSubMode::Files,
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
+            enabled_git_modes: &GitSubMode::ALL,
             process_mode: ProcessSubMode::All,
+            enabled_process_modes: &ProcessSubMode::ALL,
             source_idx: 0,
             custom_source_names: &[],
             scope_filter: ScopeFilter::None,
@@ -568,7 +572,9 @@ mod tests {
                 file_mode: FileSubMode::Files,
                 enabled_file_modes: &FileSubMode::ALL,
                 git_mode: GitSubMode::All,
+                enabled_git_modes: &GitSubMode::ALL,
                 process_mode: ProcessSubMode::All,
+                enabled_process_modes: &ProcessSubMode::ALL,
                 source_idx: 0,
                 custom_source_names: &[],
                 scope_filter: ScopeFilter::None,
@@ -618,7 +624,9 @@ mod tests {
             file_mode: FileSubMode::Files,
             enabled_file_modes: &FileSubMode::ALL,
             git_mode: GitSubMode::All,
+            enabled_git_modes: &GitSubMode::ALL,
             process_mode: ProcessSubMode::All,
+            enabled_process_modes: &ProcessSubMode::ALL,
             source_idx: 0,
             custom_source_names: &[],
             scope_filter: ScopeFilter::None,

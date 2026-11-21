@@ -33,19 +33,43 @@ use std::path::PathBuf;
     }
 
     #[test]
-    fn smart_default_prefers_unfocused_blocked_or_done_agent() {
-        let items = vec![
+    fn initial_load_selects_first_item_and_query_change_resets_selection() {
+        let mut app = test_app(TabId::Agents);
+        let items = Arc::new(vec![
             dummy_agent("p1", true, StatusTone::Working),
             dummy_agent("p2", false, StatusTone::Idle),
             dummy_agent("p3", false, StatusTone::Blocked),
-        ];
-        let visible: Vec<VisibleRow> = (0..3)
-            .map(|i| VisibleRow {
-                item_idx: i,
-                match_indices: Vec::new(),
+        ]);
+        app.load_tx
+            .send(LoadResult {
+                key: CacheKey::Agents,
+                items: Arc::clone(&items),
+                is_live_refresh: false,
+                search_gen: None,
             })
-            .collect();
-        assert_eq!(pick_smart_default_index(&items, &visible), 2);
+            .unwrap();
+        app.drain_background();
+        assert_eq!(app.selected, 0);
+
+        // Move selection to index 2, then type a query -> selection resets to 0.
+        app.selected = 2;
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert_eq!(app.selected, 0);
+
+        // Move selection to index 2, then live refresh preserves the same item by ID.
+        app.query.clear();
+        app.refilter();
+        app.selected = 2;
+        app.load_tx
+            .send(LoadResult {
+                key: CacheKey::Agents,
+                items,
+                is_live_refresh: true,
+                search_gen: None,
+            })
+            .unwrap();
+        app.drain_background();
+        assert_eq!(app.selected, 2);
     }
 
     #[test]
@@ -80,6 +104,7 @@ use std::path::PathBuf;
                 is_agent_pane: false,
                 client: crate::herdr::HerdrClient::from_env(),
                 config: crate::config::LauncherConfig::default(),
+                tools: crate::config::ResolvedTools::default(),
                 query_line: None,
             },
             theme: Theme::from_name("herdr-dark"),

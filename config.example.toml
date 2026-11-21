@@ -1,0 +1,77 @@
+# herdr-omni-launcher configuration
+# Location: ~/.config/herdr/plugins/config/herdr-omni-launcher/config.toml
+# Every section and field is optional; omit anything you want to keep at its default.
+# Tip: run `herdr-omni-launcher --init-config` to generate this file automatically.
+
+[tabs]
+# Optional explicit allowlist and order of visible tabs:
+# Valid names: "all", "commands", "agents", "files", "search", "history", "git", "hosts", "processes", "sources"
+# enabled = ["all", "commands", "agents", "files", "search", "git"]
+#
+# Or simply hide specific tabs while keeping the rest in default order:
+# disabled = ["hosts", "processes"]
+#
+# Default tab when opening without `--tab`:
+# default = "all"
+
+[features]
+zoxide = true
+home_search = true
+ripgrep_search = true
+shell_history = true
+remote_hosts = true
+processes = true
+bat_preview = true
+mru_ranking = true
+
+[tools]
+# "auto" detects installed tools and falls back gracefully with zero extra dependencies.
+# Set any tool to an explicit command name, or "none" to hide optional TUI actions.
+editor = "auto"          # $VISUAL -> $EDITOR -> nvim/vim/nano/vi (or e.g. "fresh", "hx")
+diff_tool = "auto"       # hunk if installed, otherwise built-in `git diff | less -R`
+git_ui = "auto"          # lazygit / tig / gitui if installed (or "none")
+file_browser = "auto"    # yazi / spf / lf / ranger / nnn if installed (or "none")
+finder = "auto"          # fd / fdfind if installed, otherwise pure-Rust walker ("native")
+grep = "auto"            # rg if installed, otherwise pure-Rust search ("native")
+default_agent = "claude" # default agent kind for spawn/PR/issue actions
+
+[launch]
+diff_target = "popup"  # "popup" | "pane" | "tab"
+git_ui_target = "popup"
+editor_target = "pane"
+browser_target = "pane"
+popup_commands_target = "popup"
+
+[layout]
+pane_strategy = "auto" # "auto" | "tilish" | "split_right" | "split_down"
+tilish_action = "herdr-tilish.new-pane"
+
+# Add custom context-aware actions:
+# [[custom_actions]]
+# label = "Open in yazi"
+# command = "yazi {dir}"
+# contexts = ["dir"]   # "file" | "dir" | "git" | "pane" | "command" | "all"
+# target = "pane"      # "popup" | "pane" | "tab"
+
+# Declarative project workspaces with optional startup recipes:
+# [[projects]]
+# name = "my-api"
+# path = "~/Projects/my-api"
+# startup_command = "cargo watch -x run"
+# spawn_agent = "claude api-agent"
+
+# Reusable prompt / command snippets:
+# [[snippets]]
+# title = "Review diff"
+# body = "Review uncommitted changes in {git_root} for bugs and edge cases."
+# category = "agent"
+# auto_submit = true
+
+# User-defined external data sources (enables the "Sources" tab):
+# [[custom_sources]]
+# name = "k8s-pods"
+# icon = "☸"
+# list_command = "kubectl get pods -A --no-headers"
+# preview_command = "kubectl describe pod -n {0} {1}"
+# action_command = "kubectl logs -f -n {0} {1}"
+# target = "pane"

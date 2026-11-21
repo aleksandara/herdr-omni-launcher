@@ -13,10 +13,10 @@ const MAX_LOCAL_ENTRIES: usize = 15_000;
 /// Load file/directory items for the requested [`FileSubMode`].
 #[must_use]
 pub fn load_files(ctx: &AppContext, mode: FileSubMode) -> Vec<LauncherItem> {
-    if !mode.is_enabled(&ctx.config) {
+    if !mode.is_enabled(&ctx.config, &ctx.tools) {
         return Vec::new();
     }
-    let finder = ctx.config.tools.finder.as_str();
+    let finder = ctx.tools.finder.as_str();
     match mode {
         FileSubMode::Files => find_entries(
             finder,

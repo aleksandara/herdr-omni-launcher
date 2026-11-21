@@ -1,14 +1,18 @@
 //! Context-sensitive action catalog (`actions_for_item`).
 
-use crate::config::{LaunchTarget, LauncherConfig};
+use crate::config::{LaunchTarget, LauncherConfig, ResolvedTools};
 use crate::model::{ActionEntry, ActionKind, ItemPayload, LauncherItem};
 
 #[must_use]
-pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<ActionEntry> {
-    let editor = &cfg.tools.editor;
-    let diff = &cfg.tools.diff_tool;
-    let git_ui = &cfg.tools.git_ui;
-    let browser = &cfg.tools.file_browser;
+pub fn actions_for_item(
+    item: &LauncherItem,
+    cfg: &LauncherConfig,
+    tools: &ResolvedTools,
+) -> Vec<ActionEntry> {
+    let editor = tools.editor.as_str();
+    let diff = tools.diff_label();
+    let git_ui = tools.git_ui.as_deref();
+    let browser = tools.file_browser.as_deref();
     let tilish = cfg.uses_tilish();
     let editor_target = cfg.launch.editor_target;
     let browser_target = cfg.launch.browser_target;
@@ -143,28 +147,32 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                     is_default: false,
                 });
             }
+            if let Some(browser) = browser {
+                list.extend([
+                    ActionEntry {
+                        kind: ActionKind::OpenBrowserIn(browser_target),
+                        label: format!("Open {browser} ({})", target_label(browser_target)),
+                        shortcut: "Ctrl+E",
+                        icon: "📁",
+                        is_default: false,
+                    },
+                    ActionEntry {
+                        kind: ActionKind::OpenBrowserIn(LaunchTarget::Tab),
+                        label: format!("Open {browser} (new tab)"),
+                        shortcut: "",
+                        icon: "🗂",
+                        is_default: false,
+                    },
+                    ActionEntry {
+                        kind: ActionKind::OpenBrowserIn(LaunchTarget::Popup),
+                        label: format!("Open {browser} (popup)"),
+                        shortcut: "",
+                        icon: "◫",
+                        is_default: false,
+                    },
+                ]);
+            }
             list.extend([
-                ActionEntry {
-                    kind: ActionKind::OpenBrowserIn(browser_target),
-                    label: format!("Open {browser} ({})", target_label(browser_target)),
-                    shortcut: "Ctrl+E",
-                    icon: "📁",
-                    is_default: false,
-                },
-                ActionEntry {
-                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Tab),
-                    label: format!("Open {browser} (new tab)"),
-                    shortcut: "",
-                    icon: "🗂",
-                    is_default: false,
-                },
-                ActionEntry {
-                    kind: ActionKind::OpenBrowserIn(LaunchTarget::Popup),
-                    label: format!("Open {browser} (popup)"),
-                    shortcut: "",
-                    icon: "◫",
-                    is_default: false,
-                },
                 ActionEntry {
                     kind: ActionKind::SpawnAgent(LaunchTarget::Pane),
                     label: "Spawn AI agent in new pane".into(),
@@ -513,217 +521,239 @@ pub fn actions_for_item(item: &LauncherItem, cfg: &LauncherConfig) -> Vec<Action
                 is_default: false,
             },
         ],
-        ItemPayload::GitFile { .. } => vec![
-            ActionEntry {
-                kind: ActionKind::OpenHunkFileDiffIn(cfg.launch.diff_target),
-                label: format!("Diff file in {diff}"),
-                shortcut: "Enter",
-                icon: "±",
-                is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Pane),
-                label: format!("Diff file in {diff} (new pane)"),
-                shortcut: "",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Tab),
-                label: format!("Diff file in {diff} (new tab)"),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkStagedDiffIn(cfg.launch.diff_target),
-                label: format!("Review all staged in {diff}"),
-                shortcut: "",
-                icon: "🟢",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkWorkingDiffIn(cfg.launch.diff_target),
-                label: format!("Review all unstaged in {diff}"),
-                shortcut: "",
-                icon: "📝",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenEditorIn(LaunchTarget::Pane),
-                label: format!("Open in {editor} (new pane)"),
-                shortcut: "Ctrl+E",
-                icon: "📄",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::PasteToPane,
-                label: "Paste path into pane".into(),
-                shortcut: "Ctrl+P",
-                icon: "📋",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(LaunchTarget::Popup),
-                label: format!("Open {git_ui} (popup)"),
-                shortcut: "Ctrl+G",
-                icon: "🌿",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(LaunchTarget::Pane),
-                label: format!("Open {git_ui} (new pane)"),
-                shortcut: "",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(LaunchTarget::Tab),
-                label: format!("Open {git_ui} (new tab)"),
-                shortcut: "",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
+        ItemPayload::GitFile { .. } => {
+            let mut list = vec![
+                ActionEntry {
+                    kind: ActionKind::OpenHunkFileDiffIn(cfg.launch.diff_target),
+                    label: format!("Diff file in {diff}"),
+                    shortcut: "Enter",
+                    icon: "±",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Pane),
+                    label: format!("Diff file in {diff} (new pane)"),
+                    shortcut: "",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkFileDiffIn(LaunchTarget::Tab),
+                    label: format!("Diff file in {diff} (new tab)"),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkStagedDiffIn(cfg.launch.diff_target),
+                    label: format!("Review all staged in {diff}"),
+                    shortcut: "",
+                    icon: "🟢",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkWorkingDiffIn(cfg.launch.diff_target),
+                    label: format!("Review all unstaged in {diff}"),
+                    shortcut: "",
+                    icon: "📝",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenEditorIn(LaunchTarget::Pane),
+                    label: format!("Open in {editor} (new pane)"),
+                    shortcut: "Ctrl+E",
+                    icon: "📄",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::PasteToPane,
+                    label: "Paste path into pane".into(),
+                    shortcut: "Ctrl+P",
+                    icon: "📋",
+                    is_default: false,
+                },
+            ];
+            if let Some(git_ui) = git_ui {
+                list.extend([
+                    ActionEntry {
+                        kind: ActionKind::OpenLazygitIn(LaunchTarget::Popup),
+                        label: format!("Open {git_ui} (popup)"),
+                        shortcut: "Ctrl+G",
+                        icon: "🌿",
+                        is_default: false,
+                    },
+                    ActionEntry {
+                        kind: ActionKind::OpenLazygitIn(LaunchTarget::Pane),
+                        label: format!("Open {git_ui} (new pane)"),
+                        shortcut: "",
+                        icon: "◫",
+                        is_default: false,
+                    },
+                    ActionEntry {
+                        kind: ActionKind::OpenLazygitIn(LaunchTarget::Tab),
+                        label: format!("Open {git_ui} (new tab)"),
+                        shortcut: "",
+                        icon: "🗂",
+                        is_default: false,
+                    },
+                ]);
+            }
+            list.push(ActionEntry {
                 kind: ActionKind::CopyPath,
                 label: "Copy full path".into(),
                 shortcut: "Ctrl+Y",
                 icon: "📎",
                 is_default: false,
-            },
-        ],
-        ItemPayload::GitBranch { .. } => vec![
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
-                label: format!("Compare all changes vs branch in {diff}"),
-                shortcut: "Enter",
-                icon: "±",
-                is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
-                label: format!("Compare vs branch in {diff} (new pane)"),
-                shortcut: "",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
-                label: format!("Compare vs branch in {diff} (new tab)"),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CheckoutBranch,
-                label: "Checkout branch".into(),
-                shortcut: "",
-                icon: "🌿",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CreateHerdrWorktree,
-                label: "Create Herdr worktree from branch".into(),
-                shortcut: "",
-                icon: "",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::PasteGitValue,
-                label: "Paste branch name into pane".into(),
-                shortcut: "",
-                icon: "📋",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
-                label: format!("Open {git_ui}"),
-                shortcut: "Ctrl+G",
-                icon: "🌿",
-                is_default: false,
-            },
-        ],
-        ItemPayload::GitCommit { .. } => vec![
-            ActionEntry {
-                kind: ActionKind::OpenHunkCommitShowIn(cfg.launch.diff_target),
-                label: format!("Show commit in {diff}"),
-                shortcut: "Enter",
-                icon: "±",
-                is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Pane),
-                label: format!("Show commit in {diff} (new pane)"),
-                shortcut: "",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab),
-                label: format!("Show commit in {diff} (new tab)"),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
-                label: format!("Compare all changes vs commit in {diff}"),
-                shortcut: "",
-                icon: "±",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::PasteGitValue,
-                label: "Paste commit hash into pane".into(),
-                shortcut: "",
-                icon: "📋",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
-                label: format!("Open {git_ui}"),
-                shortcut: "Ctrl+G",
-                icon: "🌿",
-                is_default: false,
-            },
-        ],
-        ItemPayload::GitDiffExpr { .. } => vec![
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
-                label: format!("Run {diff} diff (default)"),
-                shortcut: "Enter",
-                icon: "±",
-                is_default: true,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Popup),
-                label: format!("Run {diff} diff (popup)"),
-                shortcut: "",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
-                label: format!("Run {diff} diff (new pane)"),
-                shortcut: "Ctrl+E",
-                icon: "◫",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
-                label: format!("Run {diff} diff (new tab)"),
-                shortcut: "Ctrl+T",
-                icon: "🗂",
-                is_default: false,
-            },
-            ActionEntry {
-                kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
-                label: format!("Open {git_ui}"),
-                shortcut: "Ctrl+G",
-                icon: "🌿",
-                is_default: false,
-            },
-        ],
+            });
+            list
+        }
+        ItemPayload::GitBranch { .. } => {
+            let mut list = vec![
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                    label: format!("Compare all changes vs branch in {diff}"),
+                    shortcut: "Enter",
+                    icon: "±",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
+                    label: format!("Compare vs branch in {diff} (new pane)"),
+                    shortcut: "",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
+                    label: format!("Compare vs branch in {diff} (new tab)"),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CheckoutBranch,
+                    label: "Checkout branch".into(),
+                    shortcut: "",
+                    icon: "🌿",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CreateHerdrWorktree,
+                    label: "Create Herdr worktree from branch".into(),
+                    shortcut: "",
+                    icon: "",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::PasteGitValue,
+                    label: "Paste branch name into pane".into(),
+                    shortcut: "",
+                    icon: "📋",
+                    is_default: false,
+                },
+            ];
+            if let Some(git_ui) = git_ui {
+                list.push(ActionEntry {
+                    kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                    label: format!("Open {git_ui}"),
+                    shortcut: "Ctrl+G",
+                    icon: "🌿",
+                    is_default: false,
+                });
+            }
+            list
+        }
+        ItemPayload::GitCommit { .. } => {
+            let mut list = vec![
+                ActionEntry {
+                    kind: ActionKind::OpenHunkCommitShowIn(cfg.launch.diff_target),
+                    label: format!("Show commit in {diff}"),
+                    shortcut: "Enter",
+                    icon: "±",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Pane),
+                    label: format!("Show commit in {diff} (new pane)"),
+                    shortcut: "",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab),
+                    label: format!("Show commit in {diff} (new tab)"),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                    label: format!("Compare all changes vs commit in {diff}"),
+                    shortcut: "",
+                    icon: "±",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::PasteGitValue,
+                    label: "Paste commit hash into pane".into(),
+                    shortcut: "",
+                    icon: "📋",
+                    is_default: false,
+                },
+            ];
+            if let Some(git_ui) = git_ui {
+                list.push(ActionEntry {
+                    kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                    label: format!("Open {git_ui}"),
+                    shortcut: "Ctrl+G",
+                    icon: "🌿",
+                    is_default: false,
+                });
+            }
+            list
+        }
+        ItemPayload::GitDiffExpr { .. } => {
+            let mut list = vec![
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(cfg.launch.diff_target),
+                    label: format!("Run {diff} (default)"),
+                    shortcut: "Enter",
+                    icon: "±",
+                    is_default: true,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(LaunchTarget::Popup),
+                    label: format!("Run {diff} (popup)"),
+                    shortcut: "",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(LaunchTarget::Pane),
+                    label: format!("Run {diff} (new pane)"),
+                    shortcut: "Ctrl+E",
+                    icon: "◫",
+                    is_default: false,
+                },
+                ActionEntry {
+                    kind: ActionKind::CompareWithHunkIn(LaunchTarget::Tab),
+                    label: format!("Run {diff} (new tab)"),
+                    shortcut: "Ctrl+T",
+                    icon: "🗂",
+                    is_default: false,
+                },
+            ];
+            if let Some(git_ui) = git_ui {
+                list.push(ActionEntry {
+                    kind: ActionKind::OpenLazygitIn(cfg.launch.git_ui_target),
+                    label: format!("Open {git_ui}"),
+                    shortcut: "Ctrl+G",
+                    icon: "🌿",
+                    is_default: false,
+                });
+            }
+            list
+        }
         ItemPayload::GitWorktree { .. } => vec![
             ActionEntry {
                 kind: ActionKind::OpenHerdrWorktree,

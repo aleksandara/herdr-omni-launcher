@@ -480,7 +480,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             };
 
             PreviewContent {
-                title: format!("hunk diff {expr}"),
+                title: format!("{} {expr}", ctx.tools.diff_label()),
                 lines,
                 tail_to_bottom: false,
                 highlight_line: None,

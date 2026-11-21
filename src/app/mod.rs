@@ -116,7 +116,7 @@ pub struct App {
 impl App {
     #[must_use]
     pub fn new(
-        initial_tab: TabId,
+        initial_tab: Option<TabId>,
         initial_file_mode: FileSubMode,
         show_preview: bool,
     ) -> Self {
@@ -125,19 +125,18 @@ impl App {
         let (load_tx, load_rx) = mpsc::channel();
         let (preview_tx, preview_rx) = mpsc::channel();
 
-        let active_tab = if initial_tab.is_enabled(&ctx.config) {
-            initial_tab
+        let requested_tab = initial_tab.unwrap_or_else(|| TabId::default_tab(&ctx.config));
+        let active_tab = if requested_tab.is_enabled(&ctx.config) {
+            requested_tab
         } else {
-            TabId::enabled_tabs(&ctx.config)
-                .into_iter()
-                .next()
-                .unwrap_or(TabId::All)
+            TabId::default_tab(&ctx.config)
         };
-        let file_mode = if initial_file_mode.is_enabled(&ctx.config) {
+        let file_mode = if initial_file_mode.is_enabled(&ctx.config, &ctx.tools) {
             initial_file_mode
         } else {
             FileSubMode::Files
         };
+        let initial_warning = ctx.config.load_warning.clone();
 
         let mut app = Self {
             ctx,
@@ -176,7 +175,7 @@ impl App {
             all_actions: Vec::new(),
             filtered_actions: Vec::new(),
             action_selected: 0,
-            status_message: None,
+            status_message: initial_warning,
             rename_state: None,
             close_confirm: None,
             input_modal: None,
@@ -236,7 +235,10 @@ impl App {
                 let dynamic_status = self.active_footer_prompt();
                 let status_ref = dynamic_status.as_deref().or(self.status_message.as_deref());
                 let enabled_tabs = TabId::enabled_tabs(&self.ctx.config);
-                let enabled_file_modes = FileSubMode::enabled_modes(&self.ctx.config);
+                let enabled_file_modes =
+                    FileSubMode::enabled_modes(&self.ctx.config, &self.ctx.tools);
+                let enabled_git_modes = GitSubMode::enabled_modes(&self.ctx.tools);
+                let enabled_process_modes = ProcessSubMode::enabled_modes(&self.ctx.tools);
                 let custom_source_names: Vec<String> = self
                     .ctx
                     .config
@@ -251,7 +253,9 @@ impl App {
                     file_mode: self.file_mode,
                     enabled_file_modes: &enabled_file_modes,
                     git_mode: self.git_mode,
+                    enabled_git_modes: &enabled_git_modes,
                     process_mode: self.process_mode,
+                    enabled_process_modes: &enabled_process_modes,
                     source_idx: self.source_idx,
                     custom_source_names: &custom_source_names,
                     scope_filter: self.scope_filter,
@@ -316,22 +320,19 @@ impl App {
             }
             self.cache.insert(res.key, Arc::clone(&res.items));
             if is_current {
-                let prev_id = self.selected_item().map(|i| i.id.clone());
+                let prev_id = res
+                    .is_live_refresh
+                    .then(|| self.selected_item().map(|i| i.id.clone()))
+                    .flatten();
                 self.items = res.items;
                 self.refilter();
-                if res.is_live_refresh {
-                    if let Some(pid) = prev_id
-                        && let Some(pos) = self
-                            .visible
-                            .iter()
-                            .position(|r| self.items[r.item_idx].id == pid)
-                    {
-                        self.selected = pos;
-                    }
-                } else if self.query.trim().is_empty()
-                    && matches!(self.active_tab, TabId::Agents | TabId::All)
+                if let Some(pid) = prev_id
+                    && let Some(pos) = self
+                        .visible
+                        .iter()
+                        .position(|r| self.items[r.item_idx].id == pid)
                 {
-                    self.selected = pick_smart_default_index(&self.items, &self.visible);
+                    self.selected = pos;
                 }
                 self.trigger_preview();
             }
@@ -589,12 +590,13 @@ impl App {
                 .git_root
                 .clone()
                 .unwrap_or_else(|| self.ctx.cwd.clone());
+            let diff_label = self.ctx.tools.diff_label();
             let expr_item = LauncherItem {
                 id: format!("git_diff_expr:{trimmed}"),
                 kind: ItemKind::GitDiffExpr,
-                title: format!("hunk diff {trimmed}"),
-                subtitle: "Compare custom git diff expression in hunk".to_string(),
-                meta: "hunk".to_string(),
+                title: format!("{diff_label} {trimmed}"),
+                subtitle: format!("Compare custom git diff expression in {diff_label}"),
+                meta: diff_label.to_string(),
                 shortcut: Some("Enter".to_string()),
                 indent: 0,
                 tree_key: None,
@@ -627,10 +629,21 @@ impl App {
         }
 
         self.visible = visible;
-        if self.selected >= self.visible.len() {
-            self.selected = self.visible.len().saturating_sub(1);
-        }
+        self.selected = 0;
         self.scroll_offset = 0;
+    }
+
+    pub(super) fn refilter_preserving_selection(&mut self) {
+        let prev_id = self.selected_item().map(|i| i.id.clone());
+        self.refilter();
+        if let Some(pid) = prev_id
+            && let Some(pos) = self
+                .visible
+                .iter()
+                .position(|r| self.items[r.item_idx].id == pid)
+        {
+            self.selected = pos;
+        }
     }
 
     fn trigger_preview(&mut self) {
@@ -711,25 +724,5 @@ pub fn looks_like_git_diff_expr(query: &str) -> bool {
         || q.starts_with('-')
         || q.starts_with("HEAD")
         || q.split_whitespace().count() >= 2
-}
-
-/// Pick the first non-focused `Blocked`/`Done` agent, or first non-focused `Agent`/`Pane`.
-#[must_use]
-pub fn pick_smart_default_index(items: &[LauncherItem], visible: &[VisibleRow]) -> usize {
-    if let Some(pos) = visible.iter().position(|r| {
-        let it = &items[r.item_idx];
-        !it.is_focused
-            && matches!(it.kind, ItemKind::Agent)
-            && matches!(it.status_tone, StatusTone::Blocked | StatusTone::Done)
-    }) {
-        return pos;
-    }
-    if let Some(pos) = visible.iter().position(|r| {
-        let it = &items[r.item_idx];
-        !it.is_focused && matches!(it.kind, ItemKind::Agent | ItemKind::Pane)
-    }) {
-        return pos;
-    }
-    0
 }
 

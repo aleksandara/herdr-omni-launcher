@@ -98,3 +98,44 @@ fn mock_herdr_socket_serves_snapshot_and_ansi_read() {
     let _ = server.join();
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn print_default_config_and_init_config_work() {
+    let bin = env!("CARGO_BIN_EXE_herdr-omni-launcher");
+
+    let out = Command::new(bin)
+        .arg("--print-default-config")
+        .output()
+        .expect("run --print-default-config");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("[tabs]"));
+    assert!(stdout.contains("editor = \"auto\""));
+    assert!(stdout.contains("diff_tool = \"auto\""));
+
+    let tmp = std::env::temp_dir().join(format!("herdr-omni-init-cfg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let init = Command::new(bin)
+        .arg("--init-config")
+        .env("HERDR_PLUGIN_CONFIG_DIR", &tmp)
+        .output()
+        .expect("run --init-config");
+    assert!(init.status.success());
+    let written = fs::read_to_string(tmp.join("config.toml")).expect("config.toml created");
+    assert!(written.contains("[tabs]"));
+
+    // Second invocation must not overwrite user edits.
+    fs::write(tmp.join("config.toml"), "[tabs]\ndisabled = [\"hosts\"]\n").unwrap();
+    let init2 = Command::new(bin)
+        .arg("--init-config")
+        .env("HERDR_PLUGIN_CONFIG_DIR", &tmp)
+        .output()
+        .expect("run --init-config again");
+    assert!(init2.status.success());
+    assert!(
+        fs::read_to_string(tmp.join("config.toml"))
+            .unwrap()
+            .contains("disabled = [\"hosts\"]")
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}

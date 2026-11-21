@@ -38,7 +38,7 @@ pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
         return Vec::new();
     }
     let root = ctx.git_root.as_deref().unwrap_or(&ctx.cwd);
-    let grep = ctx.config.tools.grep.as_str();
+    let grep = ctx.tools.grep.as_str();
     if grep != "native" {
         let mut args = vec![
             "--no-heading",

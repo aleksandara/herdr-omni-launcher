@@ -27,10 +27,10 @@ pub fn execute_action(
     item: &LauncherItem,
     action: ActionKind,
 ) -> Result<ExecOutcome> {
-    let editor = &ctx.config.tools.editor;
-    let diff = &ctx.config.tools.diff_tool;
-    let git_ui = &ctx.config.tools.git_ui;
-    let browser = &ctx.config.tools.file_browser;
+    let editor = ctx.tools.editor.as_str();
+    let diff = ctx.tools.diff_tool.as_deref();
+    let git_ui = ctx.tools.git_ui.as_deref();
+    let browser = ctx.tools.file_browser.as_deref();
 
     match action {
         ActionKind::PasteToPane => {
@@ -58,6 +58,11 @@ pub fn execute_action(
             Ok(ExecOutcome::CloseLauncher)
         }
         ActionKind::OpenBrowserIn(target) => {
+            let Some(browser) = browser else {
+                return Err(anyhow!(
+                    "No file browser installed (configure [tools] file_browser in config.toml)"
+                ));
+            };
             if let Some(dir) = dir_path(item, &ctx.cwd) {
                 return launch_command_at(ctx, target, &dir, browser);
             }
@@ -559,9 +564,11 @@ pub fn execute_action(
                     if let Ok(snap) = ctx.client.session_snapshot()
                         && let Some(pid) = snap.focused_pane_id
                     {
-                        let _ = ctx
-                            .client
-                            .agent_start(&format!("pr-{number}"), "claude", &pid);
+                        let _ = ctx.client.agent_start(
+                            &format!("pr-{number}"),
+                            &ctx.tools.default_agent,
+                            &pid,
+                        );
                         let _ = ctx.client.send_prompt_to_pane(
                             &pid,
                             &format!("Review PR #{number}: {title} ({url}) on branch {branch}"),
@@ -580,9 +587,11 @@ pub fn execute_action(
                     if let Ok(snap) = ctx.client.session_snapshot()
                         && let Some(pid) = snap.focused_pane_id
                     {
-                        let _ = ctx
-                            .client
-                            .agent_start(&format!("issue-{number}"), "claude", &pid);
+                        let _ = ctx.client.agent_start(
+                            &format!("issue-{number}"),
+                            &ctx.tools.default_agent,
+                            &pid,
+                        );
                         let _ = ctx.client.send_prompt_to_pane(
                             &pid,
                             &format!("Work on issue #{number}: {title} ({url})"),
@@ -690,6 +699,11 @@ pub fn execute_action(
             Ok(ExecOutcome::StayOpen)
         }
         ActionKind::OpenLazygitIn(target) => {
+            let Some(git_ui) = git_ui else {
+                return Err(anyhow!(
+                    "No git TUI installed (configure [tools] git_ui in config.toml)"
+                ));
+            };
             let dir = git_root_of(item, &ctx.cwd);
             launch_command_at(ctx, target, &dir, git_ui)
         }
@@ -703,52 +717,76 @@ pub fn execute_action(
             } = &item.payload
             {
                 let escaped_file = shell_escape(rel_path);
-                if *staged {
-                    format!("{diff} diff --staged -- {escaped_file}")
+                if let Some(diff) = diff {
+                    if *staged {
+                        format!("{diff} diff --staged -- {escaped_file}")
+                    } else if status_code == "??" {
+                        format!("{diff} open {escaped_file}")
+                    } else {
+                        format!("{diff} diff -- {escaped_file}")
+                    }
+                } else if *staged {
+                    format!("git diff --color=always --staged -- {escaped_file} | less -R")
                 } else if status_code == "??" {
-                    format!("{diff} open {escaped_file}")
+                    format!("less -R -- {escaped_file}")
                 } else {
-                    format!("{diff} diff -- {escaped_file}")
+                    format!("git diff --color=always -- {escaped_file} | less -R")
                 }
-            } else {
+            } else if let Some(diff) = diff {
                 format!("{diff} diff")
+            } else {
+                "git diff --color=always | less -R".to_string()
             };
             launch_command_at(ctx, target, &dir, &cmd)
         }
         ActionKind::OpenHunkStagedDiffIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            launch_command_at(ctx, target, &dir, &format!("{diff} diff --staged"))
+            let cmd = diff.map_or_else(
+                || "git diff --color=always --staged | less -R".to_string(),
+                |d| format!("{d} diff --staged"),
+            );
+            launch_command_at(ctx, target, &dir, &cmd)
         }
         ActionKind::OpenHunkWorkingDiffIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            launch_command_at(ctx, target, &dir, &format!("{diff} diff"))
+            let cmd = diff.map_or_else(
+                || "git diff --color=always | less -R".to_string(),
+                |d| format!("{d} diff"),
+            );
+            launch_command_at(ctx, target, &dir, &cmd)
         }
         ActionKind::CompareWithHunkIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            let cmd = match &item.payload {
-                ItemPayload::GitBranch { name, .. } => {
-                    format!("{diff} diff {}", shell_escape(name))
-                }
-                ItemPayload::GitCommit { hash, .. } => {
-                    format!("{diff} diff {}", shell_escape(hash))
-                }
+            let args = match &item.payload {
+                ItemPayload::GitBranch { name, .. } => Some(shell_escape(name)),
+                ItemPayload::GitCommit { hash, .. } => Some(shell_escape(hash)),
                 ItemPayload::GitDiffExpr { expr, .. } => {
                     let escaped: Vec<String> = expr.split_whitespace().map(shell_escape).collect();
-                    format!("{diff} diff {}", escaped.join(" "))
+                    Some(escaped.join(" "))
                 }
-                ItemPayload::GitHubPr { branch, .. } => {
-                    format!("{diff} diff {}", shell_escape(branch))
-                }
-                _ => format!("{diff} diff"),
+                ItemPayload::GitHubPr { branch, .. } => Some(shell_escape(branch)),
+                _ => None,
+            };
+            let cmd = match (diff, args) {
+                (Some(d), Some(a)) => format!("{d} diff {a}"),
+                (Some(d), None) => format!("{d} diff"),
+                (None, Some(a)) => format!("git diff --color=always {a} | less -R"),
+                (None, None) => "git diff --color=always | less -R".to_string(),
             };
             launch_command_at(ctx, target, &dir, &cmd)
         }
         ActionKind::OpenHunkCommitShowIn(target) => {
             let dir = git_root_of(item, &ctx.cwd);
-            let cmd = if let ItemPayload::GitCommit { hash, .. } = &item.payload {
-                format!("{diff} show {}", shell_escape(hash))
+            let hash = if let ItemPayload::GitCommit { hash, .. } = &item.payload {
+                Some(shell_escape(hash))
             } else {
-                format!("{diff} show")
+                None
+            };
+            let cmd = match (diff, hash) {
+                (Some(d), Some(h)) => format!("{d} show {h}"),
+                (Some(d), None) => format!("{d} show"),
+                (None, Some(h)) => format!("git show --color=always {h} | less -R"),
+                (None, None) => "git show --color=always | less -R".to_string(),
             };
             launch_command_at(ctx, target, &dir, &cmd)
         }
@@ -928,12 +966,15 @@ pub fn batch_hunk_diff_command(ctx: &AppContext, items: &[&LauncherItem]) -> Opt
     if files.is_empty() {
         return None;
     }
-    Some(format!(
-        "cd {} && {} diff -- {}",
-        shell_escape(&root.to_string_lossy()),
-        ctx.config.tools.diff_tool,
-        files.join(" ")
-    ))
+    let root_esc = shell_escape(&root.to_string_lossy());
+    let file_args = files.join(" ");
+    if let Some(diff) = ctx.tools.diff_tool.as_deref() {
+        Some(format!("cd {root_esc} && {diff} diff -- {file_args}"))
+    } else {
+        Some(format!(
+            "cd {root_esc} && git diff --color=always -- {file_args} | less -R"
+        ))
+    }
 }
 
 

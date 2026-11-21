@@ -1,6 +1,6 @@
 //! Core extensible data model for `herdr-omni-launcher`.
 
-use crate::config::{LaunchTarget, LauncherConfig};
+use crate::config::{LaunchTarget, LauncherConfig, ResolvedTools};
 use crate::herdr::HerdrClient;
 use clap::ValueEnum;
 use std::path::PathBuf;
@@ -72,39 +72,24 @@ impl TabId {
     }
 
     #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            TabId::All => TabId::Commands,
-            TabId::Commands => TabId::Agents,
-            TabId::Agents => TabId::Files,
-            TabId::Files => TabId::Search,
-            TabId::Search => TabId::History,
-            TabId::History => TabId::Git,
-            TabId::Git => TabId::Hosts,
-            TabId::Hosts => TabId::Processes,
-            TabId::Processes => TabId::Sources,
-            TabId::Sources => TabId::All,
+    pub fn from_config_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(TabId::All),
+            "commands" | "cmd" | "cmds" => Some(TabId::Commands),
+            "agents" | "agent" => Some(TabId::Agents),
+            "files" | "file" => Some(TabId::Files),
+            "search" | "grep" | "rg" => Some(TabId::Search),
+            "history" | "hist" => Some(TabId::History),
+            "git" => Some(TabId::Git),
+            "hosts" | "host" | "ssh" => Some(TabId::Hosts),
+            "processes" | "process" | "ports" => Some(TabId::Processes),
+            "sources" | "source" => Some(TabId::Sources),
+            _ => None,
         }
     }
 
     #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            TabId::All => TabId::Sources,
-            TabId::Commands => TabId::All,
-            TabId::Agents => TabId::Commands,
-            TabId::Files => TabId::Agents,
-            TabId::Search => TabId::Files,
-            TabId::History => TabId::Search,
-            TabId::Git => TabId::History,
-            TabId::Hosts => TabId::Git,
-            TabId::Processes => TabId::Hosts,
-            TabId::Sources => TabId::Processes,
-        }
-    }
-
-    #[must_use]
-    pub fn is_enabled(self, cfg: &LauncherConfig) -> bool {
+    fn is_feature_enabled(self, cfg: &LauncherConfig) -> bool {
         match self {
             TabId::Search => cfg.features.ripgrep_search,
             TabId::History => cfg.features.shell_history,
@@ -117,34 +102,76 @@ impl TabId {
 
     #[must_use]
     pub fn enabled_tabs(cfg: &LauncherConfig) -> Vec<TabId> {
-        TabId::ALL
+        let disabled: Vec<TabId> = cfg
+            .tabs
+            .disabled
+            .iter()
+            .filter_map(|s| Self::from_config_name(s))
+            .collect();
+
+        let base: Vec<TabId> = if let Some(list) = &cfg.tabs.enabled {
+            let mut out = Vec::new();
+            for name in list {
+                if let Some(tab) = Self::from_config_name(name)
+                    && !out.contains(&tab)
+                {
+                    out.push(tab);
+                }
+            }
+            if out.is_empty() {
+                TabId::ALL.to_vec()
+            } else {
+                out
+            }
+        } else {
+            TabId::ALL.to_vec()
+        };
+
+        let tabs: Vec<TabId> = base
             .into_iter()
-            .filter(|t| t.is_enabled(cfg))
-            .collect()
+            .filter(|t| t.is_feature_enabled(cfg) && !disabled.contains(t))
+            .collect();
+
+        if tabs.is_empty() {
+            vec![TabId::All]
+        } else {
+            tabs
+        }
+    }
+
+    #[must_use]
+    pub fn default_tab(cfg: &LauncherConfig) -> Self {
+        let enabled = Self::enabled_tabs(cfg);
+        if let Some(name) = &cfg.tabs.default
+            && let Some(tab) = Self::from_config_name(name)
+            && enabled.contains(&tab)
+        {
+            return tab;
+        }
+        enabled.into_iter().next().unwrap_or(TabId::All)
+    }
+
+    #[must_use]
+    pub fn is_enabled(self, cfg: &LauncherConfig) -> bool {
+        Self::enabled_tabs(cfg).contains(&self)
     }
 
     #[must_use]
     pub fn next_enabled(self, cfg: &LauncherConfig) -> Self {
-        let mut cur = self.next();
-        for _ in 0..TabId::ALL.len() {
-            if cur.is_enabled(cfg) {
-                return cur;
-            }
-            cur = cur.next();
+        let tabs = Self::enabled_tabs(cfg);
+        if let Some(pos) = tabs.iter().position(|&t| t == self) {
+            return tabs[(pos + 1) % tabs.len()];
         }
-        TabId::All
+        tabs.into_iter().next().unwrap_or(TabId::All)
     }
 
     #[must_use]
     pub fn prev_enabled(self, cfg: &LauncherConfig) -> Self {
-        let mut cur = self.prev();
-        for _ in 0..TabId::ALL.len() {
-            if cur.is_enabled(cfg) {
-                return cur;
-            }
-            cur = cur.prev();
+        let tabs = Self::enabled_tabs(cfg);
+        if let Some(pos) = tabs.iter().position(|&t| t == self) {
+            return tabs[(pos + tabs.len() - 1) % tabs.len()];
         }
-        TabId::All
+        tabs.into_iter().next().unwrap_or(TabId::All)
     }
 }
 
@@ -218,35 +245,37 @@ impl FileSubMode {
     }
 
     #[must_use]
-    pub fn is_enabled(self, cfg: &LauncherConfig) -> bool {
+    pub fn is_enabled(self, cfg: &LauncherConfig, tools: &ResolvedTools) -> bool {
         match self {
-            FileSubMode::Zoxide => cfg.features.zoxide,
+            FileSubMode::Zoxide => {
+                cfg.features.zoxide && (tools.has_zoxide || !cfg.projects.is_empty())
+            }
             FileSubMode::Home => cfg.features.home_search,
             _ => true,
         }
     }
 
     #[must_use]
-    pub fn enabled_modes(cfg: &LauncherConfig) -> Vec<FileSubMode> {
+    pub fn enabled_modes(cfg: &LauncherConfig, tools: &ResolvedTools) -> Vec<FileSubMode> {
         FileSubMode::ALL
             .into_iter()
-            .filter(|m| m.is_enabled(cfg))
+            .filter(|m| m.is_enabled(cfg, tools))
             .collect()
     }
 
     #[must_use]
-    pub fn next_enabled(self, cfg: &LauncherConfig) -> Self {
+    pub fn next_enabled(self, cfg: &LauncherConfig, tools: &ResolvedTools) -> Self {
         let mut cur = self.next();
-        while !cur.is_enabled(cfg) && cur != self {
+        while !cur.is_enabled(cfg, tools) && cur != self {
             cur = cur.next();
         }
         cur
     }
 
     #[must_use]
-    pub fn prev_enabled(self, cfg: &LauncherConfig) -> Self {
+    pub fn prev_enabled(self, cfg: &LauncherConfig, tools: &ResolvedTools) -> Self {
         let mut cur = self.prev();
-        while !cur.is_enabled(cfg) && cur != self {
+        while !cur.is_enabled(cfg, tools) && cur != self {
             cur = cur.prev();
         }
         cur
@@ -319,6 +348,39 @@ impl GitSubMode {
             GitSubMode::Issues => GitSubMode::PullRequests,
         }
     }
+    #[must_use]
+    pub const fn is_enabled(self, tools: &ResolvedTools) -> bool {
+        match self {
+            GitSubMode::PullRequests | GitSubMode::Issues => tools.has_gh,
+            _ => true,
+        }
+    }
+
+    #[must_use]
+    pub fn enabled_modes(tools: &ResolvedTools) -> Vec<GitSubMode> {
+        GitSubMode::ALL
+            .into_iter()
+            .filter(|m| m.is_enabled(tools))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn next_enabled(self, tools: &ResolvedTools) -> Self {
+        let mut cur = self.next();
+        while !cur.is_enabled(tools) && cur != self {
+            cur = cur.next();
+        }
+        cur
+    }
+
+    #[must_use]
+    pub fn prev_enabled(self, tools: &ResolvedTools) -> Self {
+        let mut cur = self.prev();
+        while !cur.is_enabled(tools) && cur != self {
+            cur = cur.prev();
+        }
+        cur
+    }
 }
 
 /// Sub-bar modes for the `Processes` tab.
@@ -366,6 +428,40 @@ impl ProcessSubMode {
             ProcessSubMode::Running => ProcessSubMode::Ports,
             ProcessSubMode::Containers => ProcessSubMode::Running,
         }
+    }
+
+    #[must_use]
+    pub const fn is_enabled(self, tools: &ResolvedTools) -> bool {
+        match self {
+            ProcessSubMode::Containers => tools.has_docker,
+            _ => true,
+        }
+    }
+
+    #[must_use]
+    pub fn enabled_modes(tools: &ResolvedTools) -> Vec<ProcessSubMode> {
+        ProcessSubMode::ALL
+            .into_iter()
+            .filter(|m| m.is_enabled(tools))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn next_enabled(self, tools: &ResolvedTools) -> Self {
+        let mut cur = self.next();
+        while !cur.is_enabled(tools) && cur != self {
+            cur = cur.next();
+        }
+        cur
+    }
+
+    #[must_use]
+    pub fn prev_enabled(self, tools: &ResolvedTools) -> Self {
+        let mut cur = self.prev();
+        while !cur.is_enabled(tools) && cur != self {
+            cur = cur.prev();
+        }
+        cur
     }
 }
 
@@ -739,6 +835,7 @@ impl ScopeFilter {
 pub struct AppContext {
     pub client: HerdrClient,
     pub config: LauncherConfig,
+    pub tools: ResolvedTools,
     pub caller_pane_id: Option<String>,
     pub caller_workspace_id: Option<String>,
     pub cwd: PathBuf,
@@ -753,6 +850,7 @@ impl AppContext {
     pub fn discover() -> Self {
         let client = HerdrClient::from_env();
         let config = LauncherConfig::load();
+        let tools = config.resolve_tools();
         let (pane_id, cwd, is_agent_pane) = client.current_pane_context();
         let git_root = find_git_root(&cwd);
         let home_dir = std::env::var_os("HOME").map_or_else(|| cwd.clone(), PathBuf::from);
@@ -762,6 +860,7 @@ impl AppContext {
             caller_pane_id: pane_id,
             client,
             config,
+            tools,
             cwd,
             git_root,
             home_dir,
@@ -806,5 +905,45 @@ mod tests {
             Some(ScopeFilter::Staged)
         );
         assert_eq!(ScopeFilter::from_sigil(TabId::Files, '@'), None);
+    }
+
+    #[test]
+    fn tabs_config_supports_allowlist_blocklist_ordering_and_default() {
+        let mut cfg = LauncherConfig::default();
+        cfg.tabs.enabled = Some(vec![
+            "git".into(),
+            "agents".into(),
+            "files".into(),
+            "hosts".into(),
+        ]);
+        cfg.tabs.disabled = vec!["hosts".into()];
+        cfg.tabs.default = Some("agents".into());
+
+        let tabs = TabId::enabled_tabs(&cfg);
+        assert_eq!(tabs, vec![TabId::Git, TabId::Agents, TabId::Files]);
+        assert_eq!(TabId::default_tab(&cfg), TabId::Agents);
+        assert_eq!(TabId::Git.next_enabled(&cfg), TabId::Agents);
+        assert_eq!(TabId::Files.next_enabled(&cfg), TabId::Git);
+        assert_eq!(TabId::Git.prev_enabled(&cfg), TabId::Files);
+    }
+
+    #[test]
+    fn tabs_config_never_returns_empty_tab_list() {
+        let mut cfg = LauncherConfig::default();
+        cfg.tabs.disabled = TabId::ALL
+            .iter()
+            .map(|t| t.label().to_ascii_lowercase())
+            .collect();
+        assert_eq!(TabId::enabled_tabs(&cfg), vec![TabId::All]);
+    }
+
+    #[test]
+    fn sub_modes_hide_optional_tools_when_unavailable() {
+        let cfg = LauncherConfig::default();
+        let plain = ResolvedTools::default();
+        assert!(!FileSubMode::Zoxide.is_enabled(&cfg, &plain));
+        assert!(!GitSubMode::PullRequests.is_enabled(&plain));
+        assert!(!GitSubMode::Issues.is_enabled(&plain));
+        assert!(!ProcessSubMode::Containers.is_enabled(&plain));
     }
 }
