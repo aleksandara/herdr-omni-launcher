@@ -91,9 +91,13 @@ pub(super) fn render_actions_modal(
 
     frame.render_widget(Clear, modal);
 
+    let title = match state.action_submenu_title {
+        Some(sub) => format!(" ← {sub} "),
+        None => " Actions ".to_string(),
+    };
     let block = Block::default()
         .title(Span::styled(
-            " Actions ",
+            title,
             Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
@@ -146,16 +150,25 @@ pub(super) fn render_actions_modal(
                     }),
                 ),
             ];
-            if !act.shortcut.is_empty() {
+            let is_group = act.is_group();
+            let right_text = match (act.shortcut.is_empty(), is_group) {
+                (false, true) => format!(" {} › ", act.shortcut),
+                (false, false) => format!(" {} ", act.shortcut),
+                (true, true) => " › ".to_string(),
+                (true, false) => String::new(),
+            };
+            if !right_text.is_empty() {
                 let used: usize = spans.iter().map(Span::width).sum();
-                let sc_len = Span::raw(act.shortcut).width() + 2;
+                let sc_len = Span::raw(&right_text).width();
                 if (chunks[2].width as usize) > used + sc_len {
                     let pad = (chunks[2].width as usize) - used - sc_len;
                     spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bg)));
-                    spans.push(Span::styled(
-                        format!(" {} ", act.shortcut),
-                        Style::default().bg(bg).fg(t.mauve),
-                    ));
+                    let color = if is_group && act.shortcut.is_empty() {
+                        t.accent
+                    } else {
+                        t.mauve
+                    };
+                    spans.push(Span::styled(right_text, Style::default().bg(bg).fg(color)));
                 }
             }
             ListItem::new(Line::from(spans)).style(Style::default().bg(bg))

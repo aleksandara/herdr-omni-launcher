@@ -100,6 +100,7 @@ pub struct App {
     all_actions: Vec<ActionEntry>,
     filtered_actions: Vec<ActionEntry>,
     action_selected: usize,
+    action_submenu: Option<(String, Vec<ActionEntry>, usize)>,
 
     status_message: Option<String>,
     rename_state: Option<RenameState>,
@@ -175,6 +176,7 @@ impl App {
             all_actions: Vec::new(),
             filtered_actions: Vec::new(),
             action_selected: 0,
+            action_submenu: None,
             status_message: initial_warning,
             rename_state: None,
             close_confirm: None,
@@ -276,6 +278,7 @@ impl App {
                     action_query: &self.action_query,
                     actions: &self.filtered_actions,
                     action_selected: self.action_selected,
+                    action_submenu_title: self.action_submenu.as_ref().map(|(t, _, _)| t.as_str()),
                     input_modal: self.input_modal.as_ref().map(InputModal::as_ui_tuple),
                     status_message: status_ref,
                 };

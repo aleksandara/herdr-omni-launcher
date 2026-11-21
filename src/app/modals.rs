@@ -79,6 +79,7 @@ impl App {
         };
         self.all_actions = actions_for_item(item, &self.ctx.config, &self.ctx.tools);
         self.action_query.clear();
+        self.action_submenu = None;
         self.filtered_actions = self.all_actions.clone();
         self.action_selected = 0;
         self.actions_open = true;
@@ -86,17 +87,65 @@ impl App {
 
     pub(super) fn filter_actions(&mut self) {
         let q = self.action_query.trim().to_ascii_lowercase();
-        if q.is_empty() {
+        if let Some((_, children, _)) = &self.action_submenu {
+            if q.is_empty() {
+                self.filtered_actions = children.clone();
+            } else {
+                self.filtered_actions = children
+                    .iter()
+                    .filter(|a| a.label.to_ascii_lowercase().contains(&q))
+                    .cloned()
+                    .collect();
+            }
+        } else if q.is_empty() {
             self.filtered_actions = self.all_actions.clone();
         } else {
-            self.filtered_actions = self
-                .all_actions
-                .iter()
-                .filter(|a| a.label.to_ascii_lowercase().contains(&q))
-                .cloned()
-                .collect();
+            // Flatten submenu groups while searching so typing e.g. "tab" or "popup" finds leaf targets directly.
+            let mut matches = Vec::new();
+            for act in &self.all_actions {
+                if act.is_group() {
+                    for child in &act.children {
+                        let combined = format!("{} — {}", act.label, child.label);
+                        if combined.to_ascii_lowercase().contains(&q) {
+                            let mut leaf = child.clone();
+                            leaf.label = combined;
+                            matches.push(leaf);
+                        }
+                    }
+                } else if act.label.to_ascii_lowercase().contains(&q) {
+                    matches.push(act.clone());
+                }
+            }
+            self.filtered_actions = matches;
         }
         self.action_selected = 0;
+    }
+
+    pub(super) fn activate_selected_action_entry(&mut self) {
+        let Some(act) = self.filtered_actions.get(self.action_selected).cloned() else {
+            return;
+        };
+        if act.is_group() {
+            self.action_submenu = Some((act.label, act.children.clone(), self.action_selected));
+            self.action_query.clear();
+            self.filtered_actions = act.children;
+            self.action_selected = 0;
+        } else {
+            self.actions_open = false;
+            self.action_submenu = None;
+            self.run_specific_action(act.kind);
+        }
+    }
+
+    pub(super) fn pop_action_submenu(&mut self) -> bool {
+        if let Some((_, _, parent_sel)) = self.action_submenu.take() {
+            self.action_query.clear();
+            self.filtered_actions = self.all_actions.clone();
+            self.action_selected = parent_sel.min(self.filtered_actions.len().saturating_sub(1));
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn run_default_action(&mut self) {
@@ -362,7 +411,7 @@ impl App {
                 ActionKind::OpenHunkCommitShowIn(LaunchTarget::Tab)
             }
             (ActionKind::OpenEditorIn(_), ItemPayload::Dir { .. }) => {
-                ActionKind::OpenBrowserIn(self.ctx.config.launch.browser_target)
+                ActionKind::OpenBrowserIn(self.ctx.config.launch.browser.default_target())
             }
             (ActionKind::OpenEditorIn(_), ItemPayload::Command { .. }) => {
                 ActionKind::RunCommandInNewPane

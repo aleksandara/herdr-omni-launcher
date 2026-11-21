@@ -142,6 +142,7 @@ use std::path::PathBuf;
             all_actions: Vec::new(),
             filtered_actions: Vec::new(),
             action_selected: 0,
+            action_submenu: None,
             status_message: None,
             rename_state: None,
             close_confirm: None,
@@ -347,4 +348,69 @@ use std::path::PathBuf;
         // Scrolling preview clears selection
         app.scroll_preview(3);
         assert!(app.preview_selection.is_none());
+    }
+
+    #[test]
+    fn action_submenu_drills_in_backs_out_flattens_on_search_and_collapses_single_target() {
+        let mut app = test_app(TabId::Files);
+        app.items = Arc::new(vec![LauncherItem {
+            id: "f1".into(),
+            kind: ItemKind::File,
+            title: "main.rs".into(),
+            subtitle: String::new(),
+            meta: String::new(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Normal,
+            icon: String::new(),
+            icon_color: None,
+            search_extra: String::new(),
+            score_boost: 0,
+            payload: ItemPayload::File {
+                path: PathBuf::from("/tmp/main.rs"),
+                display_path: "main.rs".into(),
+            },
+        }]);
+        app.refilter();
+
+        // Default config has 3 editor targets -> grouped submenu entry at index 1.
+        app.open_actions_modal();
+        assert!(app.filtered_actions[1].is_group());
+        assert_eq!(app.filtered_actions[1].children.len(), 3);
+
+        // Press Down + Enter -> enters submenu instead of closing modal.
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.actions_open);
+        assert!(app.action_submenu.is_some());
+        assert_eq!(app.filtered_actions.len(), 3);
+
+        // Esc pops back to parent list and restores cursor to index 1.
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.actions_open);
+        assert!(app.action_submenu.is_none());
+        assert_eq!(app.action_selected, 1);
+
+        // Typing "tab" at top level flattens groups and finds the leaf directly.
+        for c in "tab".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.filtered_actions.len(), 1);
+        assert!(!app.filtered_actions[0].is_group());
+        assert!(app.filtered_actions[0].label.contains("In new tab"));
+
+        // Configuring a single target collapses the group into a direct leaf (no submenu).
+        app.ctx.config.launch.editor =
+            crate::config::TargetList::new(vec![crate::config::LaunchTarget::Pane]);
+        app.open_actions_modal();
+        assert!(!app.filtered_actions[1].is_group());
+        assert_eq!(
+            app.filtered_actions[1].kind,
+            crate::model::ActionKind::OpenEditorIn(crate::config::LaunchTarget::Pane)
+        );
     }

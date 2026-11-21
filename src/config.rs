@@ -15,6 +15,69 @@ pub enum LaunchTarget {
     Tab,
 }
 
+/// How multi-target actions are presented in the `Ctrl+K` Actions popover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActionMenuStyle {
+    /// Group multi-target actions under a `›` submenu (single-target items stay flat).
+    #[default]
+    Submenu,
+    /// Show every target as a separate row in the Actions popover.
+    Flat,
+}
+
+/// One or more [`LaunchTarget`] values (first is the default).
+///
+/// Accepts either a single string (`"pane"`) or a list (`["pane", "tab", "popup"]`) in TOML.
+/// A single target automatically collapses to a direct action with no submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TargetList(Vec<LaunchTarget>);
+
+impl TargetList {
+    #[must_use]
+    pub fn new(targets: Vec<LaunchTarget>) -> Self {
+        let mut dedup = Vec::new();
+        for t in targets {
+            if !dedup.contains(&t) {
+                dedup.push(t);
+            }
+        }
+        if dedup.is_empty() {
+            dedup.push(LaunchTarget::Popup);
+        }
+        Self(dedup)
+    }
+
+    #[must_use]
+    pub fn default_target(&self) -> LaunchTarget {
+        self.0.first().copied().unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[LaunchTarget] {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for TargetList {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany {
+            One(LaunchTarget),
+            Many(Vec<LaunchTarget>),
+        }
+
+        match OneOrMany::deserialize(deserializer)? {
+            OneOrMany::One(t) => Ok(Self::new(vec![t])),
+            OneOrMany::Many(v) => Ok(Self::new(v)),
+        }
+    }
+}
+
 /// Strategy used when creating a new pane for launching a tool or command.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -368,23 +431,27 @@ fn is_executable_file(path: &Path) -> bool {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
-#[allow(clippy::struct_field_names)]
 pub struct LaunchConfig {
-    pub diff_target: LaunchTarget,
-    pub git_ui_target: LaunchTarget,
-    pub editor_target: LaunchTarget,
-    pub browser_target: LaunchTarget,
-    pub popup_commands_target: LaunchTarget,
+    pub menu: ActionMenuStyle,
+    pub diff: TargetList,
+    pub git_ui: TargetList,
+    pub editor: TargetList,
+    pub browser: TargetList,
+    pub popup_commands: TargetList,
+    pub agent: TargetList,
 }
 
 impl Default for LaunchConfig {
     fn default() -> Self {
+        use LaunchTarget::{Pane, Popup, Tab};
         Self {
-            diff_target: LaunchTarget::Popup,
-            git_ui_target: LaunchTarget::Popup,
-            editor_target: LaunchTarget::Pane,
-            browser_target: LaunchTarget::Pane,
-            popup_commands_target: LaunchTarget::Popup,
+            menu: ActionMenuStyle::Submenu,
+            diff: TargetList::new(vec![Popup, Pane, Tab]),
+            git_ui: TargetList::new(vec![Popup, Pane, Tab]),
+            editor: TargetList::new(vec![Pane, Tab, Popup]),
+            browser: TargetList::new(vec![Pane, Tab, Popup]),
+            popup_commands: TargetList::new(vec![Popup, Pane, Tab]),
+            agent: TargetList::new(vec![Pane, Tab]),
         }
     }
 }
@@ -519,11 +586,17 @@ grep = "auto"            # rg if installed, otherwise pure-Rust search ("native"
 default_agent = "claude" # default agent kind for spawn/PR/issue actions
 
 [launch]
-diff_target = "popup"  # "popup" | "pane" | "tab"
-git_ui_target = "popup"
-editor_target = "pane"
-browser_target = "pane"
-popup_commands_target = "popup"
+# "submenu" (default): group multi-target actions under a › submenu in Ctrl+K
+# "flat": list every target as a separate row
+menu = "submenu"
+# Each field accepts a single target ("popup" | "pane" | "tab") or a list (first = default).
+# A single target collapses automatically with no submenu (saves one Enter).
+diff = ["popup", "pane", "tab"]
+git_ui = ["popup", "pane", "tab"]
+editor = ["pane", "tab", "popup"]
+browser = ["pane", "tab", "popup"]
+popup_commands = ["popup", "pane", "tab"]
+agent = ["pane", "tab"]
 
 [layout]
 pane_strategy = "auto" # "auto" | "tilish" | "split_right" | "split_down"
@@ -616,7 +689,9 @@ zoxide = false
 editor = "nvim"
 
 [launch]
-diff_target = "tab"
+menu = "flat"
+diff = "tab"
+editor = ["pane", "tab"]
 
 [layout]
 pane_strategy = "tilish"
@@ -626,8 +701,14 @@ pane_strategy = "tilish"
         assert!(cfg.features.ripgrep_search);
         assert_eq!(cfg.tools.editor, "nvim");
         assert_eq!(cfg.tools.diff_tool, "auto");
-        assert_eq!(cfg.launch.diff_target, LaunchTarget::Tab);
-        assert_eq!(cfg.launch.git_ui_target, LaunchTarget::Popup);
+        assert_eq!(cfg.launch.menu, ActionMenuStyle::Flat);
+        assert_eq!(cfg.launch.diff.default_target(), LaunchTarget::Tab);
+        assert_eq!(cfg.launch.diff.as_slice(), &[LaunchTarget::Tab]);
+        assert_eq!(
+            cfg.launch.editor.as_slice(),
+            &[LaunchTarget::Pane, LaunchTarget::Tab]
+        );
+        assert_eq!(cfg.launch.git_ui.default_target(), LaunchTarget::Popup);
         assert_eq!(cfg.layout.pane_strategy, PaneStrategy::Tilish);
         assert!(cfg.uses_tilish());
     }

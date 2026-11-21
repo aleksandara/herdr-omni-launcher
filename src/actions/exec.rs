@@ -306,7 +306,7 @@ pub fn execute_action(
                     if command_type == "popup" {
                         return launch_command_at(
                             ctx,
-                            ctx.config.launch.popup_commands_target,
+                            ctx.config.launch.popup_commands.default_target(),
                             &ctx.cwd,
                             &expanded,
                         );

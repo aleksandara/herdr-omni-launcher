@@ -137,11 +137,16 @@ grep = "auto"            # rg if installed, else pure-Rust search ("native")
 default_agent = "claude" # default agent kind for spawn/PR/issue actions
 
 [launch]
-diff_target = "popup"  # "popup" | "pane" | "tab"
-git_ui_target = "popup"
-editor_target = "pane"
-browser_target = "pane"
-popup_commands_target = "popup"
+# "submenu" (default): group multi-target actions under a › submenu in Ctrl+K
+# "flat": list every target as a separate row
+menu = "submenu"
+# Single target ("pane") => direct Enter with no submenu; list => submenu (first = default)
+diff = ["popup", "pane", "tab"]
+git_ui = ["popup", "pane", "tab"]
+editor = ["pane", "tab", "popup"]
+browser = ["pane", "tab", "popup"]
+popup_commands = ["popup", "pane", "tab"]
+agent = ["pane", "tab"]
 
 [layout]
 pane_strategy = "auto" # "auto" | "tilish" | "split_right" | "split_down"

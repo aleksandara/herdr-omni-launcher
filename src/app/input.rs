@@ -119,7 +119,7 @@ impl App {
                 // Quick action shortcuts
                 KeyCode::Char('e') => {
                     self.run_quick_action(ActionKind::OpenEditorIn(
-                        self.ctx.config.launch.editor_target,
+                        self.ctx.config.launch.editor.default_target(),
                     ));
                     return;
                 }
@@ -239,10 +239,12 @@ impl App {
             match key.code {
                 KeyCode::Char('k') => {
                     self.actions_open = false;
+                    self.action_submenu = None;
                     return;
                 }
                 KeyCode::Char('c') => {
                     self.actions_open = false;
+                    self.action_submenu = None;
                     self.should_quit = true;
                     return;
                 }
@@ -250,7 +252,21 @@ impl App {
             }
         }
         match key.code {
-            KeyCode::Esc => self.actions_open = false,
+            KeyCode::Esc if !self.pop_action_submenu() => {
+                self.actions_open = false;
+            }
+            KeyCode::Left if self.action_query.is_empty() => {
+                self.pop_action_submenu();
+            }
+            KeyCode::Right
+                if self.action_query.is_empty()
+                    && self
+                        .filtered_actions
+                        .get(self.action_selected)
+                        .is_some_and(crate::model::ActionEntry::is_group) =>
+            {
+                self.activate_selected_action_entry();
+            }
             KeyCode::Up => {
                 self.action_selected = self.action_selected.saturating_sub(1);
             }
@@ -258,10 +274,7 @@ impl App {
                 self.action_selected += 1;
             }
             KeyCode::Enter => {
-                if let Some(act) = self.filtered_actions.get(self.action_selected).cloned() {
-                    self.actions_open = false;
-                    self.run_specific_action(act.kind);
-                }
+                self.activate_selected_action_entry();
             }
             KeyCode::Backspace if self.action_query.pop().is_some() => {
                 self.filter_actions();
@@ -340,12 +353,13 @@ impl App {
                     if rect_contains(self.regions.action_list_area, col, row) {
                         let idx = self.regions.action_scroll_offset
                             + (row - self.regions.action_list_area.y) as usize;
-                        if let Some(act) = self.filtered_actions.get(idx).cloned() {
-                            self.actions_open = false;
-                            self.run_specific_action(act.kind);
+                        if idx < self.filtered_actions.len() {
+                            self.action_selected = idx;
+                            self.activate_selected_action_entry();
                         }
                     } else if !rect_contains(self.regions.action_modal_area, col, row) {
                         self.actions_open = false;
+                        self.action_submenu = None;
                     }
                     return;
                 }

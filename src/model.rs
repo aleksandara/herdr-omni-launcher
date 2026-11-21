@@ -752,7 +752,7 @@ pub enum ActionKind {
     CustomAction(usize),
 }
 
-/// An entry in the Actions Popover.
+/// An entry in the Actions Popover (either a direct leaf action or a submenu group).
 #[derive(Clone, Debug)]
 pub struct ActionEntry {
     pub kind: ActionKind,
@@ -761,6 +761,33 @@ pub struct ActionEntry {
     #[allow(dead_code)]
     pub icon: &'static str,
     pub is_default: bool,
+    /// Non-empty when this entry opens a target/option submenu (`›`).
+    pub children: Vec<ActionEntry>,
+}
+
+impl ActionEntry {
+    #[must_use]
+    pub fn leaf(
+        kind: ActionKind,
+        label: impl Into<String>,
+        shortcut: &'static str,
+        icon: &'static str,
+        is_default: bool,
+    ) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            shortcut,
+            icon,
+            is_default,
+            children: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_group(&self) -> bool {
+        !self.children.is_empty()
+    }
 }
 
 /// Optional sigil scope filter activated by typing a prefix character on an empty query

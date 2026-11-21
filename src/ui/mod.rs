@@ -95,6 +95,7 @@ pub struct UiState<'a> {
     pub action_query: &'a str,
     pub actions: &'a [ActionEntry],
     pub action_selected: usize,
+    pub action_submenu_title: Option<&'a str>,
     pub input_modal: Option<(&'a str, &'a str, &'a str)>,
     pub status_message: Option<&'a str>,
 }
@@ -534,6 +535,7 @@ mod tests {
             action_query: "",
             actions: &[],
             action_selected: 0,
+            action_submenu_title: None,
             input_modal: None,
             status_message: None,
         };
@@ -553,13 +555,7 @@ mod tests {
         let preview = PreviewContent::default();
         let collapsed = HashSet::new();
         let actions: Vec<ActionEntry> = (0..15)
-            .map(|i| ActionEntry {
-                kind: ActionKind::CopyPath,
-                label: format!("Action {i}"),
-                shortcut: "Enter",
-                icon: "",
-                is_default: i == 0,
-            })
+            .map(|i| ActionEntry::leaf(ActionKind::CopyPath, format!("Action {i}"), "Enter", "", i == 0))
             .collect();
 
         for (w, h) in [(20, 5), (30, 8), (10, 4)] {
@@ -595,6 +591,7 @@ mod tests {
                 action_query: "",
                 actions: &actions,
                 action_selected: 12,
+                action_submenu_title: None,
                 input_modal: Some(("Prompt", "Enter text", "hello")),
                 status_message: Some("A very long status message that should truncate before the actions button"),
             };
@@ -647,6 +644,7 @@ mod tests {
             action_query: "",
             actions: &[],
             action_selected: 0,
+            action_submenu_title: None,
             input_modal: None,
             status_message: None,
         };
