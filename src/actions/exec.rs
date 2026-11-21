@@ -524,6 +524,9 @@ pub fn execute_action(
             if let Some(u) = url
                 && !u.is_empty()
             {
+                if !(u.starts_with("https://") || u.starts_with("http://")) {
+                    return Err(anyhow!("Refusing to open non-HTTP URL: {u}"));
+                }
                 let opener = if cfg!(target_os = "macos") {
                     "open"
                 } else {

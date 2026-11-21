@@ -1,5 +1,6 @@
 //! Project task runner auto-discovery (`package.json`, `Makefile`, `justfile`, `mise.toml` / `mise-tasks/`, `Cargo.toml`).
 
+use crate::actions::shell_escape;
 use crate::model::{AppContext, ItemKind, ItemPayload, LauncherItem, StatusTone};
 use std::collections::HashSet;
 use std::path::Path;
@@ -91,7 +92,7 @@ pub fn parse_package_json_scripts(raw: &str, runner: &str, items: &mut Vec<Launc
         let Some(script) = script_val.as_str() else {
             continue;
         };
-        let cmd = format!("{runner} {name}");
+        let cmd = format!("{runner} {}", shell_escape(name));
         items.push(make_task_item(
             "npm",
             name,
@@ -142,15 +143,16 @@ pub fn parse_makefile_targets(raw: &str, items: &mut Vec<LauncherItem>) {
                     body_lines.push(lines[j].trim_start_matches('\t'));
                     j += 1;
                 }
+                let escaped = shell_escape(target);
                 let body = if body_lines.is_empty() {
-                    format!("make {target}")
+                    format!("make {escaped}")
                 } else {
                     body_lines.join("\n")
                 };
                 items.push(make_task_item(
                     "make",
                     target,
-                    format!("make {target}"),
+                    format!("make {escaped}"),
                     body,
                     "🛠",
                 ));
@@ -212,15 +214,16 @@ pub fn parse_justfile_recipes(raw: &str, items: &mut Vec<LauncherItem>) {
                     body_lines.push(lines[j].trim());
                     j += 1;
                 }
+                let escaped = shell_escape(recipe);
                 let body = if body_lines.is_empty() {
-                    format!("just {recipe}")
+                    format!("just {escaped}")
                 } else {
                     body_lines.join("\n")
                 };
                 items.push(make_task_item(
                     "just",
                     recipe,
-                    format!("just {recipe}"),
+                    format!("just {escaped}"),
                     body,
                     "⚡",
                 ));
@@ -256,7 +259,7 @@ pub fn parse_cargo_tasks(raw: &str, items: &mut Vec<LauncherItem>) {
             if let Some(name) = bin.get("name").and_then(toml::Value::as_str)
                 && !name.is_empty()
             {
-                let cmd = format!("cargo run --bin {name}");
+                let cmd = format!("cargo run --bin {}", shell_escape(name));
                 items.push(make_task_item("cargo", &format!("run {name}"), cmd.clone(), cmd, "🦀"));
             }
         }
@@ -303,12 +306,13 @@ pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut 
         if name.starts_with('_') || !seen.insert(name.clone()) {
             continue;
         }
+        let escaped = shell_escape(name);
         match val {
             toml::Value::String(cmd) => {
                 items.push(make_task_item(
                     "mise",
                     name,
-                    format!("mise run {name}"),
+                    format!("mise run {escaped}"),
                     cmd.clone(),
                     "🔧",
                 ));
@@ -319,9 +323,9 @@ pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut 
                 items.push(make_task_item(
                     "mise",
                     name,
-                    format!("mise run {name}"),
+                    format!("mise run {escaped}"),
                     if body.is_empty() {
-                        format!("mise run {name}")
+                        format!("mise run {escaped}")
                     } else {
                         body
                     },
@@ -350,12 +354,12 @@ pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut 
                     (false, false) => format!("{desc}\n\n{run_body}"),
                     (false, true) => desc.to_string(),
                     (true, false) => run_body,
-                    (true, true) => format!("mise run {name}"),
+                    (true, true) => format!("mise run {escaped}"),
                 };
                 items.push(make_task_item(
                     "mise",
                     name,
-                    format!("mise run {name}"),
+                    format!("mise run {escaped}"),
                     body,
                     "🔧",
                 ));
@@ -397,17 +401,18 @@ fn load_mise_file_tasks(
         }
         let raw = std::fs::read_to_string(&path).unwrap_or_default();
         let desc = extract_mise_header_desc(&raw);
+        let escaped = shell_escape(&task_name);
         let body = if let Some(d) = desc {
             format!("{d}\n\n{raw}")
         } else if raw.trim().is_empty() {
-            format!("mise run {task_name}")
+            format!("mise run {escaped}")
         } else {
             raw
         };
         items.push(make_task_item(
             "mise",
             &task_name,
-            format!("mise run {task_name}"),
+            format!("mise run {escaped}"),
             body,
             "🔧",
         ));
@@ -536,5 +541,20 @@ hide = true
         assert_eq!(file_items[0].title, "mise: db:migrate");
         assert_eq!(file_items[0].subtitle, "Run DB migrations");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn shell_escapes_untrusted_task_names() {
+        let mut items = Vec::new();
+        parse_package_json_scripts(
+            r#"{"scripts":{"build; id":"echo hi"}}"#,
+            "npm run",
+            &mut items,
+        );
+        assert_eq!(items.len(), 1);
+        let ItemPayload::Command { shell_command, .. } = &items[0].payload else {
+            panic!("expected command payload");
+        };
+        assert_eq!(shell_command.as_deref(), Some("npm run 'build; id'"));
     }
 }

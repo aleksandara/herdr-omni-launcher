@@ -229,7 +229,7 @@ pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> St
 }
 
 
-pub(super) fn shell_escape(s: &str) -> String {
+pub(crate) fn shell_escape(s: &str) -> String {
     if !s.is_empty()
         && !s.starts_with('~')
         && s.chars()

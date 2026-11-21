@@ -599,3 +599,22 @@ use std::path::{Path, PathBuf};
             )
         );
     }
+
+    #[test]
+    fn open_github_web_rejects_non_http_urls() {
+        let ctx = test_ctx(false);
+        let item = make_item(
+            ItemKind::GitHubIssue,
+            ItemPayload::GitHubIssue {
+                number: 1,
+                title: "test".into(),
+                author: "alice".into(),
+                url: "file:///etc/passwd".into(),
+                labels: Vec::new(),
+                body: String::new(),
+                git_root: PathBuf::from("/repo"),
+            },
+        );
+        let err = execute_action(&ctx, &item, ActionKind::OpenGitHubWeb).unwrap_err();
+        assert!(err.to_string().contains("non-HTTP URL"));
+    }
