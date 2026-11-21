@@ -2,6 +2,8 @@
 
 A fast, extensible, keyboard- and mouse-driven omni-launcher plugin for [Herdr](https://herdr.dev), built in Rust with `ratatui` and `crossterm`.
 
+![herdr-omni-launcher demo](assets/demo.gif)
+
 ## Overview
 
 `herdr-omni-launcher` unifies command execution, workspace/agent navigation, file & directory browsing, full-text code search, shell history, git workflows, and remote SSH hosts into a single popup interface with live ANSI-styled previews and customizable actions.
@@ -21,33 +23,52 @@ A fast, extensible, keyboard- and mouse-driven omni-launcher plugin for [Herdr](
   - **Sources** — Automatically enabled when you define `[[custom_sources]]` in `config.toml` (any CLI list + preview + action picker).
 - **Sigil Scope Filters**: Type a prefix on an empty query (`@` agents, `!` blocked, `%` panes, `$` shells, `>` commands, `+` staged, `~` unstaged); press `Backspace` to clear.
 - **Multi-Select & Batch Actions**: Mark multiple items with `Ctrl+Space` or `Shift+Up`/`Shift+Down` to batch-paste paths, diff multiple files together, or batch-close panes/tabs.
-- **Flexible Launch Targets**: Open interactive tools (`hunk`, `lazygit`, `fresh`, `spf`/`yazi`, and popup commands) in the **current popup**, a **new pane** (with `herdr-tilish` auto-tiling support), or a **new tab** via `Ctrl+K` Actions.
+- **Flexible Launch Targets**: Open interactive tools (editors, diff viewers, git TUIs, file browsers, and popup commands) in the **current popup**, a **new pane** (with `herdr-tilish` auto-tiling support), or a **new tab** via `Ctrl+K` Actions.
 - **Live ANSI Previews**: Colorized terminal tails (`pane.read --format ansi`), syntax-highlighted files (`bat` with native fallback), and colored git diffs (`Ctrl+P` to toggle).
-- **Zero Hard Dependencies**: Optional external tools (`fd`, `rg`, `bat`, `zoxide`) can be swapped or disabled in favor of built-in pure-Rust fallbacks.
+- **Zero Hard Dependencies**: Works out of the box on a plain Herdr setup — optional external tools (`fd`, `rg`, `bat`, `zoxide`, `hunk`, `lazygit`, `yazi`, `gh`, `docker`) are auto-detected and fall back cleanly to built-in Rust/Git implementations when absent.
+
+## Requirements & Optional Tools
+
+Only **Herdr** (v0.9.0+) and **Rust** (MSRV 1.88, for building) are required. Every external tool is optional and auto-detected on startup:
+
+| Feature | Without extra tools (default) | Enhanced when installed |
+| :--- | :--- | :--- |
+| File & dir listing | Built-in pure-Rust walker | `fd` / `fdfind` |
+| Code search | Built-in pure-Rust grep | `rg` (ripgrep) |
+| File previews | Built-in plain-text reader | `bat` (syntax highlighting) |
+| Git diffs & commits | `git diff` / `git show` piped to `less -R` | `hunk` (or custom `diff_tool`) |
+| Editor | `$VISUAL` → `$EDITOR` → `nvim`/`vim`/`nano`/`vi` | Any editor via `[tools].editor` |
+| Git TUI / File browser | Hidden from Actions menu | `lazygit`/`tig`/`gitui`, `yazi`/`spf`/`lf`/`ranger`/`nnn` |
+| Listening ports | `lsof` (macOS/Linux) or `ss` (Linux) | — |
+| GitHub PRs / Issues | Sub-modes hidden automatically | `gh` (GitHub CLI) |
+| Docker containers | Sub-mode hidden automatically | `docker` |
+| Zoxide history | Sub-mode hidden (unless `[[projects]]` set) | `zoxide` |
 
 ## Installation
 
-### Link Local Build
+### Build & Link
 
 ```bash
+git clone https://github.com/<your-user>/herdr-omni-launcher.git
+cd herdr-omni-launcher
 cargo build --release
-herdr plugin link /path/to/herdr-omni-launcher
+herdr plugin link "$(pwd)"
 ```
 
 ### Keybindings
 
-Add bindings to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
+Add a binding to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
 
 ```toml
 [[keys.command]]
-key = "prefix+h"
+key = "ctrl+space"
 type = "plugin_action"
 command = "herdr-omni-launcher.open"
 description = "omni launcher"
 ```
 
 Every tab also exposes a direct plugin action:
-- `herdr-omni-launcher.open` (All)
+- `herdr-omni-launcher.open` (All / configured default tab)
 - `herdr-omni-launcher.open-commands`
 - `herdr-omni-launcher.open-agents`
 - `herdr-omni-launcher.open-files`
@@ -56,6 +77,7 @@ Every tab also exposes a direct plugin action:
 - `herdr-omni-launcher.open-git`
 - `herdr-omni-launcher.open-hosts`
 - `herdr-omni-launcher.open-processes`
+- `herdr-omni-launcher.open-sources`
 
 ## Keybindings & Mouse
 
@@ -77,9 +99,23 @@ Every tab also exposes a direct plugin action:
 
 ## Configuration
 
-Optional configuration file at `~/.config/herdr/plugins/config/herdr-omni-launcher/config.toml` (all fields are optional and default to the values below):
+Optional configuration file at `~/.config/herdr/plugins/config/herdr-omni-launcher/config.toml` (all sections and fields are optional). Generate a starter config anytime with:
+
+```bash
+./target/release/herdr-omni-launcher --init-config
+```
+
+Or inspect the full commented template in [config.example.toml](config.example.toml) (or via `--print-default-config`).
 
 ```toml
+[tabs]
+# Show only specific tabs (and control their order):
+# enabled = ["all", "commands", "agents", "files", "search", "git"]
+# Or simply hide tabs you don't use:
+# disabled = ["hosts", "processes"]
+# Default tab when opening without `--tab`:
+# default = "all"
+
 [features]
 zoxide = true
 home_search = true
@@ -91,12 +127,14 @@ bat_preview = true
 mru_ranking = true
 
 [tools]
-editor = "fresh"
-diff_tool = "hunk"
-git_ui = "lazygit"
-file_browser = "yazi"  # e.g. "spf", "yazi", "lf"
-finder = "fd"          # or "native" for pure-Rust directory walker
-grep = "rg"            # or "native" for pure-Rust search
+# "auto" detects installed tools and falls back cleanly with zero extra dependencies.
+editor = "auto"          # $VISUAL -> $EDITOR -> nvim/vim/nano/vi (or e.g. "fresh", "hx")
+diff_tool = "auto"       # hunk if installed, else built-in `git diff | less -R`
+git_ui = "auto"          # lazygit / tig / gitui if installed (or "none")
+file_browser = "auto"    # yazi / spf / lf / ranger / nnn if installed (or "none")
+finder = "auto"          # fd / fdfind if installed, else pure-Rust walker ("native")
+grep = "auto"            # rg if installed, else pure-Rust search ("native")
+default_agent = "claude" # default agent kind for spawn/PR/issue actions
 
 [launch]
 diff_target = "popup"  # "popup" | "pane" | "tab"
@@ -158,6 +196,14 @@ Run the full test suite and end-to-end binary checks inside an isolated Linux co
 
 ```bash
 ./scripts/e2e-docker.sh
+```
+
+### Regenerating the Demo GIF
+
+Record a fresh, deterministic `assets/demo.gif` against a sandboxed mock Herdr daemon and sample repository:
+
+```bash
+docker compose -f demo/docker-compose.yml up --build --abort-on-container-exit
 ```
 
 ## License
