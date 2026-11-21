@@ -60,17 +60,19 @@ Sleep 1.0s
 Down
 Sleep 0.8s
 
-# 7. Git tab: staged/unstaged diff previews + Actions popover
+# 7. Git tab: staged/unstaged diff previews + Actions submenu popover
 Tab
 Sleep 1.1s
 Down
 Sleep 1.0s
 Ctrl+K
+Sleep 1.0s
+Right
 Sleep 1.1s
 Down
-Sleep 0.5s
-Down
-Sleep 0.8s
+Sleep 0.6s
+Left
+Sleep 0.6s
 Escape
 Sleep 0.4s
 
