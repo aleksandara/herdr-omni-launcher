@@ -367,17 +367,17 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
             (_, s) if s != ScopeFilter::None => "  Backspace clears filter · Type to search",
             (TabId::All, _) => "  @ agents · ! blocked · % panes · > cmds · Tab switch",
             (TabId::Agents, _) => "  @ agents · ! needs you · % panes · $ shells",
-            (TabId::Commands, _) => "  Type to filter · Enter run · ^E new pane",
+            (TabId::Commands, _) => "  Filter commands · Enter run · ^E new pane",
             (TabId::Files, _) if state.is_agent_pane => {
                 "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home · @agent"
             }
             (TabId::Files, _) => "  ^f files · ^d dirs · ^g git · ^x zoxide · ^o home",
-            (TabId::Search, _) => "  Type 2+ chars to grep code (% for panes)",
-            (TabId::History, _) => "  Type to filter shell history · Enter paste",
+            (TabId::Search, _) => "  Grep code (2+ chars) · % panes",
+            (TabId::History, _) => "  Filter history · Enter paste",
             (TabId::Git, _) => "  + staged · ~ unstaged · Enter diff · ^K actions",
-            (TabId::Hosts, _) => "  Type to filter remote hosts · Enter attach",
-            (TabId::Processes, _) => "  Filter ports & processes · ←/→ sub-mode · ^X terminate",
-            (TabId::Sources, _) => "  Filter custom source · ←/→ switch source · Enter run",
+            (TabId::Hosts, _) => "  Filter hosts · Enter attach",
+            (TabId::Processes, _) => "  Filter processes · ←/→ mode · ^X stop",
+            (TabId::Sources, _) => "  Filter source · ←/→ switch · Enter run",
         };
         spans.push(Span::styled(hint, Style::default().fg(t.overlay0)));
     } else if state.is_agent_pane && state.active_tab == TabId::Files {

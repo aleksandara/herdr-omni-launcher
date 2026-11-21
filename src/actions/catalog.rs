@@ -10,7 +10,7 @@ pub fn actions_for_item(
     tools: &ResolvedTools,
 ) -> Vec<ActionEntry> {
     let editor = tools.editor.as_str();
-    let diff = tools.diff_label();
+    let ext_diff = tools.diff_tool.as_deref();
     let git_ui = tools.git_ui.as_deref();
     let browser = tools.file_browser.as_deref();
     let tilish = cfg.uses_tilish();
@@ -19,7 +19,7 @@ pub fn actions_for_item(
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => {
             let mut list = vec![ActionEntry::leaf(
                 ActionKind::PasteToPane,
-                "Paste path into pane",
+                "Paste path",
                 "Enter",
                 "📋",
                 true,
@@ -36,7 +36,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::CopyPath,
-                "Copy full path",
+                "Copy path",
                 "Ctrl+Y",
                 "📎",
                 false,
@@ -47,21 +47,21 @@ pub fn actions_for_item(
             let mut list = vec![
                 ActionEntry::leaf(
                     ActionKind::OpenProject,
-                    "Open project workspace (focus or create + run recipe)",
+                    "Open project",
                     "Enter",
                     "🚀",
                     true,
                 ),
                 ActionEntry::leaf(
                     ActionKind::PivotCwd,
-                    "Browse project in launcher",
+                    "Browse here",
                     "Ctrl+Enter",
                     "📂",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateTabInDir,
-                    "Open project in new tab",
+                    "New tab",
                     "Ctrl+T",
                     "🗂",
                     false,
@@ -71,7 +71,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.agent,
-                "Spawn AI agent in project".into(),
+                "Spawn agent".into(),
                 "",
                 "",
                 false,
@@ -79,7 +79,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::CopyPath,
-                "Copy project path",
+                "Copy path",
                 "Ctrl+Y",
                 "📎",
                 false,
@@ -90,28 +90,28 @@ pub fn actions_for_item(
             let mut list = vec![
                 ActionEntry::leaf(
                     ActionKind::PasteToPane,
-                    "Paste directory into pane",
+                    "Paste path",
                     "Enter",
                     "📋",
                     true,
                 ),
                 ActionEntry::leaf(
                     ActionKind::PivotCwd,
-                    "Browse directory in launcher",
+                    "Browse here",
                     "Ctrl+Enter",
                     "📂",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateTabInDir,
-                    "Create new tab in directory",
+                    "New tab",
                     "Ctrl+T",
                     "🗂",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateWorkspaceInDir,
-                    "Create new workspace in directory",
+                    "New workspace",
                     "Ctrl+W",
                     "▣",
                     false,
@@ -120,7 +120,7 @@ pub fn actions_for_item(
             if tilish {
                 list.push(ActionEntry::leaf(
                     ActionKind::NewPaneInDir,
-                    "New pane in directory (tilish)",
+                    "New pane",
                     "Ctrl+V",
                     "◫",
                     false,
@@ -128,14 +128,14 @@ pub fn actions_for_item(
             } else {
                 list.push(ActionEntry::leaf(
                     ActionKind::SplitPaneRightInDir,
-                    "Split pane right in directory",
+                    "Split right",
                     "Ctrl+V",
                     "◫",
                     false,
                 ));
                 list.push(ActionEntry::leaf(
                     ActionKind::SplitPaneDownInDir,
-                    "Split pane down in directory",
+                    "Split down",
                     "",
                     "⬓",
                     false,
@@ -157,7 +157,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.agent,
-                "Spawn AI agent".into(),
+                "Spawn agent".into(),
                 "",
                 "",
                 false,
@@ -165,7 +165,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::CopyPath,
-                "Copy full path",
+                "Copy path",
                 "Ctrl+Y",
                 "📎",
                 false,
@@ -174,17 +174,17 @@ pub fn actions_for_item(
         }
         ItemPayload::Workspace { .. } => {
             let mut list = vec![
-                ActionEntry::leaf(ActionKind::FocusTarget, "Focus workspace", "Enter", "🎯", true),
+                ActionEntry::leaf(ActionKind::FocusTarget, "Focus", "Enter", "🎯", true),
                 ActionEntry::leaf(
                     ActionKind::ToggleCollapse,
-                    "Expand / Collapse",
+                    "Toggle fold",
                     "Space",
                     "▾",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateTabInDir,
-                    "Create new tab in workspace",
+                    "New tab",
                     "Ctrl+T",
                     "🗂",
                     false,
@@ -194,7 +194,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.agent,
-                "Spawn AI agent".into(),
+                "Spawn agent".into(),
                 "",
                 "",
                 false,
@@ -202,7 +202,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::CopyCwd,
-                "Copy workspace directory",
+                "Copy path",
                 "Ctrl+Y",
                 "📎",
                 false,
@@ -210,130 +210,64 @@ pub fn actions_for_item(
             list
         }
         ItemPayload::Tab { .. } => vec![
-            ActionEntry::leaf(ActionKind::FocusTarget, "Focus tab", "Enter", "🎯", true),
+            ActionEntry::leaf(ActionKind::FocusTarget, "Focus", "Enter", "🎯", true),
             ActionEntry::leaf(
                 ActionKind::ToggleCollapse,
-                "Expand / Collapse",
+                "Toggle fold",
                 "Space",
                 "▾",
                 false,
             ),
             ActionEntry::leaf(ActionKind::CloseTarget, "Close tab", "Ctrl+X", "✕", false),
-            ActionEntry::leaf(ActionKind::CopyId, "Copy tab ID", "Ctrl+Y", "📎", false),
+            ActionEntry::leaf(ActionKind::CopyId, "Copy ID", "Ctrl+Y", "📎", false),
         ],
         ItemPayload::Pane { .. } => vec![
-            ActionEntry::leaf(
-                ActionKind::FocusTarget,
-                "Focus pane / agent",
-                "Enter",
-                "🎯",
-                true,
-            ),
-            ActionEntry::leaf(
-                ActionKind::ApproveAgent,
-                "Approve / send Enter to agent",
-                "",
-                "✓",
-                false,
-            ),
-            ActionEntry::leaf(
-                ActionKind::SendYesToAgent,
-                "Send 'y' + Enter to agent",
-                "",
-                "💬",
-                false,
-            ),
-            ActionEntry::leaf(
-                ActionKind::InterruptAgent,
-                "Send Ctrl+C (interrupt)",
-                "",
-                "⏹",
-                false,
-            ),
-            ActionEntry::leaf(
-                ActionKind::PromptAgent,
-                "Send prompt / broadcast to agent(s)",
-                "Ctrl+M",
-                "",
-                false,
-            ),
-            ActionEntry::leaf(
-                ActionKind::DenyAgent,
-                "Deny / send 'n' + Enter",
-                "Alt+D",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::FocusTarget, "Focus", "Enter", "🎯", true),
+            ActionEntry::leaf(ActionKind::ApproveAgent, "Approve", "", "✓", false),
+            ActionEntry::leaf(ActionKind::SendYesToAgent, "Send \"y\"", "", "💬", false),
+            ActionEntry::leaf(ActionKind::InterruptAgent, "Interrupt", "", "⏹", false),
+            ActionEntry::leaf(ActionKind::PromptAgent, "Send prompt", "Ctrl+M", "", false),
+            ActionEntry::leaf(ActionKind::DenyAgent, "Deny", "Alt+D", "", false),
             ActionEntry::leaf(
                 ActionKind::SendPaneOutputToAgent,
-                "Send pane output snippet to AI agent",
+                "Send output to agent",
                 "",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::CreateTabInDir,
-                "New tab in pane directory",
+                "New tab here",
                 "Ctrl+T",
                 "🗂",
                 false,
             ),
-            ActionEntry::leaf(ActionKind::ZoomPane, "Toggle pane zoom", "", "", false),
+            ActionEntry::leaf(ActionKind::ZoomPane, "Toggle zoom", "", "", false),
             ActionEntry::leaf(
                 ActionKind::MovePaneToNewTab,
-                "Move pane to new tab",
+                "Move to new tab",
                 "",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::MovePaneToNewWorkspace,
-                "Move pane to new workspace",
+                "Move to new workspace",
                 "",
                 "",
                 false,
             ),
-            ActionEntry::leaf(ActionKind::SwapPane("left"), "Swap pane left", "", "", false),
-            ActionEntry::leaf(
-                ActionKind::SwapPane("right"),
-                "Swap pane right",
-                "",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::SwapPane("left"), "Swap left", "", "", false),
+            ActionEntry::leaf(ActionKind::SwapPane("right"), "Swap right", "", "", false),
             ActionEntry::leaf(ActionKind::CloseTarget, "Close pane", "Ctrl+X", "✕", false),
-            ActionEntry::leaf(
-                ActionKind::CopyCwd,
-                "Copy pane directory",
-                "Ctrl+Y",
-                "📎",
-                false,
-            ),
-            ActionEntry::leaf(ActionKind::CopyId, "Copy pane ID", "", "📎", false),
+            ActionEntry::leaf(ActionKind::CopyCwd, "Copy path", "Ctrl+Y", "📎", false),
+            ActionEntry::leaf(ActionKind::CopyId, "Copy ID", "", "📎", false),
         ],
         ItemPayload::Host { .. } => vec![
-            ActionEntry::leaf(
-                ActionKind::OpenHostInNewTab,
-                "Attach remote Herdr in new tab",
-                "Enter",
-                "🌐",
-                true,
-            ),
-            ActionEntry::leaf(
-                ActionKind::ReconnectHost,
-                "Reconnect / authenticate machine",
-                "",
-                "",
-                false,
-            ),
-            ActionEntry::leaf(
-                ActionKind::ListRemoteAgents,
-                "List remote agents",
-                "",
-                "",
-                false,
-            ),
-            ActionEntry::leaf(ActionKind::CopyId, "Copy host target", "Ctrl+Y", "📎", false),
+            ActionEntry::leaf(ActionKind::OpenHostInNewTab, "Attach", "Enter", "🌐", true),
+            ActionEntry::leaf(ActionKind::ReconnectHost, "Reconnect", "", "", false),
+            ActionEntry::leaf(ActionKind::ListRemoteAgents, "List agents", "", "", false),
+            ActionEntry::leaf(ActionKind::CopyId, "Copy host", "Ctrl+Y", "📎", false),
         ],
         ItemPayload::Command { command_type, .. } => {
             let mut list = Vec::new();
@@ -342,7 +276,7 @@ pub fn actions_for_item(
                     &mut list,
                     cfg,
                     &cfg.launch.popup_commands,
-                    "Run command".into(),
+                    "Run".into(),
                     "Enter",
                     "▶",
                     true,
@@ -351,7 +285,7 @@ pub fn actions_for_item(
             } else {
                 list.push(ActionEntry::leaf(
                     ActionKind::RunCommand,
-                    "Run command (default)",
+                    "Run",
                     "Enter",
                     "▶",
                     true,
@@ -379,9 +313,9 @@ pub fn actions_for_item(
                     submit: *auto_submit,
                 },
                 if *auto_submit {
-                    "Send snippet to pane (submit)"
+                    "Send snippet"
                 } else {
-                    "Paste snippet into pane"
+                    "Paste snippet"
                 },
                 "Enter",
                 "✂",
@@ -392,9 +326,9 @@ pub fn actions_for_item(
                     submit: !*auto_submit,
                 },
                 if *auto_submit {
-                    "Paste snippet without submitting"
+                    "Paste only"
                 } else {
-                    "Send snippet + press Enter"
+                    "Send + Enter"
                 },
                 "Ctrl+E",
                 "",
@@ -403,20 +337,8 @@ pub fn actions_for_item(
             ActionEntry::leaf(ActionKind::CopyCommand, "Copy snippet", "Ctrl+Y", "", false),
         ],
         ItemPayload::HistoryCmd { .. } => vec![
-            ActionEntry::leaf(
-                ActionKind::PasteToPane,
-                "Paste command into pane",
-                "Enter",
-                "📋",
-                true,
-            ),
-            ActionEntry::leaf(
-                ActionKind::RunCommandInPane,
-                "Run command in pane",
-                "",
-                "▶",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::PasteToPane, "Paste command", "Enter", "📋", true),
+            ActionEntry::leaf(ActionKind::RunCommandInPane, "Run in pane", "", "▶", false),
             ActionEntry::leaf(
                 ActionKind::RunCommandInNewPane,
                 "Run in new pane",
@@ -438,7 +360,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.diff,
-                format!("Diff file in {diff}"),
+                diff_action_label("Diff", ext_diff),
                 "Enter",
                 "±",
                 true,
@@ -446,14 +368,14 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::OpenHunkStagedDiffIn(cfg.launch.diff.default_target()),
-                format!("Review all staged in {diff}"),
+                diff_action_label("Staged diff", ext_diff),
                 "",
                 "🟢",
                 false,
             ));
             list.push(ActionEntry::leaf(
                 ActionKind::OpenHunkWorkingDiffIn(cfg.launch.diff.default_target()),
-                format!("Review all unstaged in {diff}"),
+                diff_action_label("Unstaged diff", ext_diff),
                 "",
                 "📝",
                 false,
@@ -470,7 +392,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::PasteToPane,
-                "Paste path into pane",
+                "Paste path",
                 "Ctrl+P",
                 "📋",
                 false,
@@ -489,7 +411,7 @@ pub fn actions_for_item(
             }
             list.push(ActionEntry::leaf(
                 ActionKind::CopyPath,
-                "Copy full path",
+                "Copy path",
                 "Ctrl+Y",
                 "📎",
                 false,
@@ -502,34 +424,22 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.diff,
-                format!("Compare vs branch in {diff}"),
+                diff_action_label("Diff vs branch", ext_diff),
                 "Enter",
                 "±",
                 true,
                 ActionKind::CompareWithHunkIn,
             );
             list.extend([
-                ActionEntry::leaf(
-                    ActionKind::CheckoutBranch,
-                    "Checkout branch",
-                    "",
-                    "🌿",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::CheckoutBranch, "Checkout", "", "🌿", false),
                 ActionEntry::leaf(
                     ActionKind::CreateHerdrWorktree,
-                    "Create Herdr worktree from branch",
+                    "New worktree",
                     "",
                     "",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::PasteGitValue,
-                    "Paste branch name into pane",
-                    "",
-                    "📋",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::PasteGitValue, "Paste branch", "", "📋", false),
             ]);
             if let Some(git_ui) = git_ui {
                 push_target_actions(
@@ -551,7 +461,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.diff,
-                format!("Show commit in {diff}"),
+                diff_action_label("Show commit", ext_diff),
                 "Enter",
                 "±",
                 true,
@@ -560,18 +470,12 @@ pub fn actions_for_item(
             list.extend([
                 ActionEntry::leaf(
                     ActionKind::CompareWithHunkIn(cfg.launch.diff.default_target()),
-                    format!("Compare all changes vs commit in {diff}"),
+                    diff_action_label("Diff vs commit", ext_diff),
                     "",
                     "±",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::PasteGitValue,
-                    "Paste commit hash into pane",
-                    "",
-                    "📋",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::PasteGitValue, "Paste hash", "", "📋", false),
             ]);
             if let Some(git_ui) = git_ui {
                 push_target_actions(
@@ -593,7 +497,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.diff,
-                format!("Run {diff}"),
+                diff_action_label("Run diff", ext_diff),
                 "Enter",
                 "±",
                 true,
@@ -617,28 +521,28 @@ pub fn actions_for_item(
             let mut list = vec![
                 ActionEntry::leaf(
                     ActionKind::OpenHerdrWorktree,
-                    "Open worktree in Herdr",
+                    "Open worktree",
                     "Enter",
                     "",
                     true,
                 ),
                 ActionEntry::leaf(
                     ActionKind::PivotCwd,
-                    "Browse worktree in launcher",
+                    "Browse here",
                     "Ctrl+Enter",
                     "",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateTabInDir,
-                    "Open worktree in new tab",
+                    "New tab",
                     "Ctrl+T",
                     "🗂",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::CreateWorkspaceInDir,
-                    "Open worktree in new workspace",
+                    "New workspace",
                     "Ctrl+W",
                     "▣",
                     false,
@@ -655,27 +559,15 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &cfg.launch.agent,
-                "Spawn AI agent".into(),
+                "Spawn agent".into(),
                 "",
                 "",
                 false,
                 ActionKind::SpawnAgent,
             );
             list.extend([
-                ActionEntry::leaf(
-                    ActionKind::PasteToPane,
-                    "Paste worktree path into pane",
-                    "",
-                    "📋",
-                    false,
-                ),
-                ActionEntry::leaf(
-                    ActionKind::CopyPath,
-                    "Copy worktree path",
-                    "Ctrl+Y",
-                    "📎",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::PasteToPane, "Paste path", "", "📋", false),
+                ActionEntry::leaf(ActionKind::CopyPath, "Copy path", "Ctrl+Y", "📎", false),
             ]);
             list
         }
@@ -683,39 +575,27 @@ pub fn actions_for_item(
             ActionEntry::leaf(ActionKind::ApplyStash, "Apply stash", "Enter", "", true),
             ActionEntry::leaf(ActionKind::PopStash, "Pop stash", "", "", false),
             ActionEntry::leaf(ActionKind::DropStash, "Drop stash", "Ctrl+X", "", false),
-            ActionEntry::leaf(
-                ActionKind::PasteGitValue,
-                "Paste stash ref into pane",
-                "",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::PasteGitValue, "Paste ref", "", "", false),
         ],
         ItemPayload::Port { .. } => vec![
             ActionEntry::leaf(
                 ActionKind::OpenPortUrl,
-                "Open http://localhost:<port> in browser",
+                "Open in browser",
                 "Enter",
                 "",
                 true,
             ),
-            ActionEntry::leaf(
-                ActionKind::CopyPortOrUrl,
-                "Copy localhost URL",
-                "Ctrl+Y",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::CopyPortOrUrl, "Copy URL", "Ctrl+Y", "", false),
             ActionEntry::leaf(
                 ActionKind::KillPortProcess { force: false },
-                "Kill process (SIGTERM)",
+                "Stop (SIGTERM)",
                 "Ctrl+X",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::KillPortProcess { force: true },
-                "Force kill process (SIGKILL)",
+                "Kill (SIGKILL)",
                 "",
                 "",
                 false,
@@ -725,25 +605,19 @@ pub fn actions_for_item(
             ActionEntry::leaf(ActionKind::CopyPid, "Copy PID", "Enter", "", true),
             ActionEntry::leaf(
                 ActionKind::KillProcess { force: false },
-                "Terminate process (SIGTERM)",
+                "Stop (SIGTERM)",
                 "Ctrl+X",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::KillProcess { force: true },
-                "Force kill process (SIGKILL)",
+                "Kill (SIGKILL)",
                 "",
                 "",
                 false,
             ),
-            ActionEntry::leaf(
-                ActionKind::CopyCommand,
-                "Copy command line",
-                "Ctrl+Y",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::CopyCommand, "Copy command", "Ctrl+Y", "", false),
         ],
         ItemPayload::Container { state, .. } => {
             let running = state.eq_ignore_ascii_case("running");
@@ -753,7 +627,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &shell_targets,
-                "Shell into container".into(),
+                "Exec shell".into(),
                 "Enter",
                 "",
                 true,
@@ -762,115 +636,81 @@ pub fn actions_for_item(
             list.extend([
                 ActionEntry::leaf(
                     ActionKind::DockerLogsIn(LaunchTarget::Pane),
-                    "Tail container logs (new pane)",
+                    "Tail logs",
                     "Ctrl+L",
                     "",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::DockerToggle { restart: true },
-                    "Restart container",
+                    "Restart",
                     "Ctrl+R",
                     "",
                     false,
                 ),
                 ActionEntry::leaf(
                     ActionKind::DockerToggle { restart: false },
-                    if running {
-                        "Stop container"
-                    } else {
-                        "Start container"
-                    },
+                    if running { "Stop" } else { "Start" },
                     "Ctrl+X",
                     "",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::CopyId,
-                    "Copy container ID",
-                    "Ctrl+Y",
-                    "",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::CopyId, "Copy ID", "Ctrl+Y", "", false),
             ]);
             list
         }
         ItemPayload::Session { .. } => vec![
-            ActionEntry::leaf(
-                ActionKind::AttachSession,
-                "Attach session in new tab",
-                "Enter",
-                "",
-                true,
-            ),
-            ActionEntry::leaf(ActionKind::StopSession, "Stop session", "", "", false),
-            ActionEntry::leaf(
-                ActionKind::DeleteSession,
-                "Delete session",
-                "Ctrl+X",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::AttachSession, "Attach", "Enter", "", true),
+            ActionEntry::leaf(ActionKind::StopSession, "Stop", "", "", false),
+            ActionEntry::leaf(ActionKind::DeleteSession, "Delete", "Ctrl+X", "", false),
         ],
         ItemPayload::GitHubPr { .. } => vec![
             ActionEntry::leaf(
                 ActionKind::OpenGitHubWeb,
-                "Open PR in browser",
+                "Open in browser",
                 "Enter",
                 "",
                 true,
             ),
             ActionEntry::leaf(
                 ActionKind::CheckoutPrWorktree,
-                "Checkout PR in Herdr worktree",
+                "Checkout worktree",
                 "Ctrl+W",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::SpawnAgentForGitHubItem,
-                "Checkout PR in worktree + spawn AI agent",
+                "Checkout + spawn agent",
                 "",
                 "",
                 false,
             ),
             ActionEntry::leaf(
                 ActionKind::CompareWithHunkIn(cfg.launch.diff.default_target()),
-                format!("Compare PR branch in {diff}"),
+                diff_action_label("Diff branch", ext_diff),
                 "",
                 "",
                 false,
             ),
-            ActionEntry::leaf(
-                ActionKind::PasteGitValue,
-                "Paste PR summary into pane",
-                "",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::PasteGitValue, "Paste summary", "", "", false),
         ],
         ItemPayload::GitHubIssue { .. } => vec![
             ActionEntry::leaf(
                 ActionKind::OpenGitHubWeb,
-                "Open issue in browser",
+                "Open in browser",
                 "Enter",
                 "",
                 true,
             ),
             ActionEntry::leaf(
                 ActionKind::SpawnAgentForGitHubItem,
-                "Create worktree + spawn AI agent for issue",
+                "Worktree + spawn agent",
                 "Ctrl+W",
                 "",
                 false,
             ),
-            ActionEntry::leaf(
-                ActionKind::PasteGitValue,
-                "Paste issue summary into pane",
-                "",
-                "",
-                false,
-            ),
+            ActionEntry::leaf(ActionKind::PasteGitValue, "Paste summary", "", "", false),
         ],
         ItemPayload::CustomSourceItem { source_idx, .. } => {
             let target = cfg
@@ -883,7 +723,7 @@ pub fn actions_for_item(
                 &mut list,
                 cfg,
                 &targets,
-                "Run source action".into(),
+                "Run action".into(),
                 "Enter",
                 "⚡",
                 true,
@@ -891,7 +731,7 @@ pub fn actions_for_item(
             );
             list.push(ActionEntry::leaf(
                 ActionKind::CopyCommand,
-                "Copy raw line",
+                "Copy line",
                 "Ctrl+Y",
                 "",
                 false,
@@ -924,6 +764,13 @@ pub fn actions_for_item(
     }
 
     actions
+}
+
+fn diff_action_label(base: &str, ext_diff: Option<&str>) -> String {
+    match ext_diff {
+        Some(tool) => format!("{base} ({tool})"),
+        None => base.to_string(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1028,9 +875,9 @@ fn target_label(target: LaunchTarget) -> &'static str {
 
 fn target_submenu_label(target: LaunchTarget) -> &'static str {
     match target {
-        LaunchTarget::Pane => "In new pane",
-        LaunchTarget::Tab => "In new tab",
-        LaunchTarget::Popup => "In popup",
+        LaunchTarget::Pane => "New pane",
+        LaunchTarget::Tab => "New tab",
+        LaunchTarget::Popup => "Popup",
     }
 }
 

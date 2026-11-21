@@ -242,8 +242,8 @@ impl App {
             vec![pane_id.clone()]
         };
         self.input_modal = Some(InputModal::AgentPrompt {
-            title: format!("Send output from {pane_id} to agent"),
-            hint: "Edit prompt & press Enter to send · Esc cancel".to_string(),
+            title: format!("Send output ({pane_id})"),
+            hint: "Enter send · Esc cancel".to_string(),
             pane_ids: target_panes,
             input: format!("Fix/inspect output from {pane_id}: {snippet}"),
         });
@@ -279,7 +279,7 @@ impl App {
         };
         self.input_modal = Some(InputModal::AgentPrompt {
             title,
-            hint: "Type prompt and press Enter to send (Esc to cancel)".to_string(),
+            hint: "Enter send · Esc cancel".to_string(),
             pane_ids,
             input: String::new(),
         });
@@ -306,8 +306,8 @@ impl App {
             LaunchTarget::Pane | LaunchTarget::Popup => "new pane",
         };
         self.input_modal = Some(InputModal::SpawnAgent {
-            title: format!("Spawn AI Agent ({where_label})"),
-            hint: "Enter <kind> [name] (e.g. claude, codex, gemini, agy, opencode)".to_string(),
+            title: format!("Spawn agent ({where_label})"),
+            hint: "<kind> [name] · e.g. claude, codex, gemini".to_string(),
             cwd,
             target,
             workspace_id,

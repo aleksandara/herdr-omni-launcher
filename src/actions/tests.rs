@@ -198,7 +198,7 @@ use std::path::{Path, PathBuf};
         assert!(!actions
             .iter()
             .any(|a| matches!(a.kind, ActionKind::OpenLazygitIn(_))));
-        assert!(actions[0].label.contains("git diff"));
+        assert_eq!(actions[0].label, "Diff");
     }
 
     #[test]

@@ -402,7 +402,7 @@ use std::path::PathBuf;
         }
         assert_eq!(app.filtered_actions.len(), 1);
         assert!(!app.filtered_actions[0].is_group());
-        assert!(app.filtered_actions[0].label.contains("In new tab"));
+        assert!(app.filtered_actions[0].label.contains("New tab"));
 
         // Configuring a single target collapses the group into a direct leaf (no submenu).
         app.ctx.config.launch.editor =
