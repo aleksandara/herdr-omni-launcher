@@ -19,9 +19,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf "$(command -v batcat)" /usr/local/bin/bat
 
 COPY --from=builder /src/target/release/herdr-omni-launcher /usr/local/bin/herdr-omni-launcher
-COPY demo/mock-herdr.py /demo/mock-herdr.py
-COPY demo/setup-demo.sh /demo/setup-demo.sh
-COPY demo/demo.tape /demo/demo.tape
+COPY scripts/demo/mock-herdr.py /demo/mock-herdr.py
+COPY scripts/demo/setup-demo.sh /demo/setup-demo.sh
+COPY scripts/demo/demo.tape /demo/demo.tape
 RUN chmod +x /demo/mock-herdr.py /demo/setup-demo.sh
 
 ENTRYPOINT ["/demo/setup-demo.sh"]

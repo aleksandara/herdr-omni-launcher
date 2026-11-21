@@ -208,7 +208,7 @@ Run the full test suite and end-to-end binary checks inside an isolated Linux co
 Record a fresh, deterministic `assets/demo.gif` against a sandboxed mock Herdr daemon and sample repository:
 
 ```bash
-docker compose -f demo/docker-compose.yml up --build --abort-on-container-exit
+./scripts/record-demo.sh
 ```
 
 ## License

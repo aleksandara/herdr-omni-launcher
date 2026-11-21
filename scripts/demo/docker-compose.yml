@@ -1,10 +1,10 @@
 services:
   demo:
     build:
-      context: ..
-      dockerfile: demo/Dockerfile
+      context: ../..
+      dockerfile: scripts/demo/Dockerfile
     volumes:
-      - ../assets:/out
+      - ../../assets:/out
     environment:
       - TERM=xterm-256color
       - COLORFGBG=15;0
