@@ -36,12 +36,20 @@ const AGENT_VENDORS: &[&str] = &[
 /// Load the indented Workspace -> Tab -> Pane/Agent hierarchy from Herdr's live snapshot,
 /// plus named Herdr sessions.
 pub fn load_agents(ctx: &AppContext) -> Vec<LauncherItem> {
-    let mut items = match ctx.client.session_snapshot() {
-        Ok(snap) => build_tree(&snap),
-        Err(_) => Vec::new(),
-    };
-    load_named_sessions(ctx, &mut items);
-    items
+    std::thread::scope(|s| {
+        let h_snap = s.spawn(|| match ctx.client.session_snapshot() {
+            Ok(snap) => build_tree(&snap),
+            Err(_) => Vec::new(),
+        });
+        let h_sess = s.spawn(|| {
+            let mut v = Vec::new();
+            load_named_sessions(ctx, &mut v);
+            v
+        });
+        let mut items = h_snap.join().unwrap_or_default();
+        items.extend(h_sess.join().unwrap_or_default());
+        items
+    })
 }
 
 fn load_named_sessions(ctx: &AppContext, items: &mut Vec<LauncherItem>) {

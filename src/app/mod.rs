@@ -402,6 +402,34 @@ impl App {
         let tx = self.load_tx.clone();
 
         std::thread::spawn(move || {
+            if tab == TabId::All {
+                let ports_handle = ctx.config.features.processes.then(|| {
+                    let ctx_ports = ctx.clone();
+                    std::thread::spawn(move || {
+                        providers::processes::load_processes(&ctx_ports, ProcessSubMode::Ports)
+                    })
+                });
+                let mut fast_items = providers::load_all_fast(&ctx);
+                let _ = tx.send(LoadResult {
+                    key,
+                    items: Arc::new(fast_items.clone()),
+                    is_live_refresh: false,
+                    search_gen: None,
+                });
+                if let Some(handle) = ports_handle
+                    && let Ok(ports) = handle.join()
+                    && !ports.is_empty()
+                {
+                    fast_items.extend(ports);
+                    let _ = tx.send(LoadResult {
+                        key,
+                        items: Arc::new(fast_items),
+                        is_live_refresh: true,
+                        search_gen: None,
+                    });
+                }
+                return;
+            }
             let items = Arc::new(providers::load_tab(
                 &ctx,
                 tab,

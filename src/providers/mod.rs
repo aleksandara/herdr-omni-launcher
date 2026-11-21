@@ -38,13 +38,12 @@ pub fn load_tab(
     }
 }
 
-/// Unified `All` tab: Agents/Workspaces + Commands + Listening Ports + Git + Files (local + Zoxide), loaded in parallel.
+/// Fast batch for the unified `All` tab (everything except slow `lsof` listening ports).
 #[must_use]
-pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
+pub fn load_all_fast(ctx: &AppContext) -> Vec<LauncherItem> {
     std::thread::scope(|s| {
         let h_agents = s.spawn(|| agents::load_agents(ctx));
         let h_cmds = s.spawn(|| commands::load_commands(ctx));
-        let h_ports = s.spawn(|| processes::load_processes(ctx, ProcessSubMode::Ports));
         let h_git_st = s.spawn(|| git::load_git(ctx, GitSubMode::Status));
         let h_git_br = s.spawn(|| git::load_git(ctx, GitSubMode::Branches));
         let h_zox = s.spawn(|| {
@@ -65,11 +64,22 @@ pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
             out.push(item);
         }
         out.extend(h_cmds.join().unwrap_or_default());
-        out.extend(h_ports.join().unwrap_or_default());
         out.extend(h_git_st.join().unwrap_or_default());
         out.extend(h_git_br.join().unwrap_or_default());
         out.extend(h_zox.join().unwrap_or_default());
         out.extend(h_files.join().unwrap_or_default());
+        out
+    })
+}
+
+/// Unified `All` tab: Agents/Workspaces + Commands + Listening Ports + Git + Files (local + Zoxide), loaded in parallel.
+#[must_use]
+pub fn load_all(ctx: &AppContext) -> Vec<LauncherItem> {
+    std::thread::scope(|s| {
+        let h_fast = s.spawn(|| load_all_fast(ctx));
+        let h_ports = s.spawn(|| processes::load_processes(ctx, ProcessSubMode::Ports));
+        let mut out = h_fast.join().unwrap_or_default();
+        out.extend(h_ports.join().unwrap_or_default());
         out
     })
 }

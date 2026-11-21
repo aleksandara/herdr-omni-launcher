@@ -37,7 +37,10 @@ impl Theme {
     #[must_use]
     pub fn load() -> Self {
         let cfg = load_theme_config();
-        let is_light = detect_light_mode();
+        let needs_light_detect = cfg.auto_switch.unwrap_or(false)
+            || cfg.name.is_none()
+            || !cfg.custom.is_empty();
+        let is_light = needs_light_detect && detect_light_mode();
 
         let name = if cfg.auto_switch.unwrap_or(false) {
             if is_light {
