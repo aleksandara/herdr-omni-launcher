@@ -322,6 +322,12 @@ pub fn execute_action(
                             .stderr(Stdio::null())
                             .spawn();
                     }
+                } else if command_type == "herdr" {
+                    let msg = match item.shortcut.as_deref() {
+                        Some(sc) => format!("Keybind-only Herdr action — press {sc}"),
+                        None => "Keybind-only Herdr action (not runnable via CLI)".to_string(),
+                    };
+                    anyhow::bail!("{msg}");
                 }
             }
             Ok(ExecOutcome::CloseLauncher)

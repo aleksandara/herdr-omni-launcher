@@ -306,12 +306,25 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
         };
         let title = humanize_action(&action);
         let cli_args = dispatch_for_action(&action);
+        let is_interactive_rename = matches!(
+            action.as_str(),
+            "rename_workspace" | "rename_tab" | "rename_pane"
+        );
+        let is_runnable = cli_args.is_some() || is_interactive_rename;
         let subtitle = cli_args.as_ref().map_or_else(
-            || format!("herdr action: {action} (keybind only)"),
+            || {
+                if is_interactive_rename {
+                    format!("herdr action: {action} (prompt for name)")
+                } else {
+                    format!("herdr action: {action} (keybind only)")
+                }
+            },
             |args| format!("herdr {}", args.join(" ")),
         );
         let desc = if cli_args.is_some() {
             format!("Herdr internal action `{action}` (runnable via CLI)")
+        } else if is_interactive_rename {
+            format!("Herdr internal action `{action}` (prompts for new name)")
         } else {
             format!("Herdr TUI keybind `{action}`")
         };
@@ -329,7 +342,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
             has_children: false,
             is_focused: false,
             status_glyph: None,
-            status_tone: if cli_args.is_some() {
+            status_tone: if is_runnable {
                 StatusTone::Normal
             } else {
                 StatusTone::Muted
@@ -337,7 +350,7 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
             icon: "⚙".to_string(),
             icon_color: None,
             search_extra: format!("{action} {title}"),
-            score_boost: if cli_args.is_some() { 5 } else { 0 },
+            score_boost: if is_runnable { 5 } else { 0 },
             payload: ItemPayload::Command {
                 action_name: title,
                 command_type: "herdr".to_string(),

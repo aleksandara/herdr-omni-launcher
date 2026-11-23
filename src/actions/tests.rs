@@ -618,3 +618,27 @@ use std::path::{Path, PathBuf};
         let err = execute_action(&ctx, &item, ActionKind::OpenGitHubWeb).unwrap_err();
         assert!(err.to_string().contains("non-HTTP URL"));
     }
+
+    #[test]
+    fn keybind_only_herdr_command_errors_instead_of_silently_closing() {
+        let ctx = test_ctx(false);
+        let mut item = make_item(
+            ItemKind::Command,
+            ItemPayload::Command {
+                action_name: "Command Palette".into(),
+                command_type: "herdr".into(),
+                shell_command: None,
+                plugin_action: None,
+                herdr_subcommand: None,
+                description: String::new(),
+            },
+        );
+        item.shortcut = Some("prefix+P".into());
+
+        let err = execute_action(&ctx, &item, ActionKind::RunCommand).unwrap_err();
+        assert!(err.to_string().contains("prefix+P"));
+
+        let actions = actions_for_item(&item, &ctx.config, &ctx.tools);
+        assert!(actions.iter().all(|a| a.kind != ActionKind::RunCommandInNewPane));
+        assert!(actions.iter().all(|a| a.kind != ActionKind::CopyCommand));
+    }

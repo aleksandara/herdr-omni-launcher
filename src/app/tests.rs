@@ -414,3 +414,83 @@ use std::path::PathBuf;
             crate::model::ActionKind::OpenEditorIn(crate::config::LaunchTarget::Pane)
         );
     }
+
+    #[test]
+    fn rename_workspace_command_and_f2_open_rename_prompt() {
+        let mut app = test_app(TabId::Commands);
+        app.ctx.caller_workspace_id = Some("ws-42".into());
+        app.items = Arc::new(vec![LauncherItem {
+            id: "herdr_action:rename_workspace".into(),
+            kind: ItemKind::Command,
+            title: "Rename Workspace".into(),
+            subtitle: "herdr action: rename_workspace (prompt for name)".into(),
+            meta: "herdr".into(),
+            shortcut: Some("prefix+shift+w".into()),
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: false,
+            status_glyph: None,
+            status_tone: StatusTone::Normal,
+            icon: "⚙".into(),
+            icon_color: None,
+            search_extra: "rename_workspace".into(),
+            score_boost: 5,
+            payload: ItemPayload::Command {
+                action_name: "Rename Workspace".into(),
+                command_type: "herdr".into(),
+                shell_command: None,
+                plugin_action: None,
+                herdr_subcommand: None,
+                description: String::new(),
+            },
+        }]);
+        app.refilter();
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.should_quit);
+        assert!(app.rename_state.is_some());
+        assert!(
+            app.active_footer_prompt()
+                .unwrap_or_default()
+                .starts_with("Rename:")
+        );
+
+        // Esc cancels rename prompt without quitting.
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.rename_state.is_none());
+        assert!(!app.should_quit);
+
+        // Ctrl+R on a Workspace item also opens the inline rename prompt prefilled with its title.
+        app.items = Arc::new(vec![LauncherItem {
+            id: "ws:ws-42".into(),
+            kind: ItemKind::Workspace,
+            title: "my-ws".into(),
+            subtitle: String::new(),
+            meta: String::new(),
+            shortcut: None,
+            indent: 0,
+            tree_key: None,
+            parent_keys: Vec::new(),
+            has_children: false,
+            is_focused: true,
+            status_glyph: None,
+            status_tone: StatusTone::Normal,
+            icon: "▣".into(),
+            icon_color: None,
+            search_extra: String::new(),
+            score_boost: 0,
+            payload: ItemPayload::Workspace {
+                workspace_id: "ws-42".into(),
+                cwd: std::path::PathBuf::from("/tmp"),
+            },
+        }]);
+        app.refilter();
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        assert!(
+            app.active_footer_prompt()
+                .unwrap_or_default()
+                .starts_with("Rename: my-ws")
+        );
+    }

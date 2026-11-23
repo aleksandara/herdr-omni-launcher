@@ -8,10 +8,17 @@ use crate::config::LaunchTarget;
 use crate::model::{ActionKind, ItemPayload, LauncherItem, TabId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RenameTarget {
+    Workspace,
+    Tab,
+    Pane,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct RenameState {
     target_id: String,
-    is_tab: bool,
+    target: RenameTarget,
     input: String,
 }
 
@@ -446,6 +453,12 @@ impl App {
             self.open_spawn_agent_modal(&item, target);
             return;
         }
+        if kind == ActionKind::RunCommand
+            && let Some(target) = rename_target_for_command(&item.id)
+        {
+            self.start_command_rename(target);
+            return;
+        }
         if kind == ActionKind::CloseTarget {
             match &item.payload {
                 ItemPayload::Tab { tab_id, .. } => {
@@ -494,22 +507,103 @@ impl App {
             return;
         };
         match &item.payload {
+            ItemPayload::Workspace { workspace_id, .. } => {
+                self.rename_state = Some(RenameState {
+                    target_id: workspace_id.clone(),
+                    target: RenameTarget::Workspace,
+                    input: item.title,
+                });
+            }
             ItemPayload::Tab { tab_id, .. } => {
                 self.rename_state = Some(RenameState {
                     target_id: tab_id.clone(),
-                    is_tab: true,
+                    target: RenameTarget::Tab,
                     input: item.title,
                 });
             }
             ItemPayload::Pane { pane_id, .. } => {
                 self.rename_state = Some(RenameState {
                     target_id: pane_id.clone(),
-                    is_tab: false,
+                    target: RenameTarget::Pane,
                     input: item.title,
                 });
             }
             _ => {}
         }
+    }
+
+    fn start_command_rename(&mut self, target: RenameTarget) {
+        let snap = self.ctx.client.session_snapshot().ok();
+        let (target_id, current_name) = match target {
+            RenameTarget::Workspace => {
+                let id = self
+                    .ctx
+                    .caller_workspace_id
+                    .clone()
+                    .or_else(|| snap.as_ref().and_then(|s| s.focused_workspace_id.clone()));
+                let name = id
+                    .as_deref()
+                    .and_then(|wid| {
+                        snap.as_ref()?
+                            .workspaces
+                            .iter()
+                            .find(|w| w.workspace_id == wid)
+                            .map(|w| w.display_name().to_string())
+                    })
+                    .unwrap_or_default();
+                (id, name)
+            }
+            RenameTarget::Tab => {
+                let id = snap
+                    .as_ref()
+                    .and_then(|s| s.focused_tab_id.clone())
+                    .or_else(|| {
+                        let pid = self.ctx.caller_pane_id.as_deref()?;
+                        snap.as_ref()?
+                            .all_panes()
+                            .find(|p| p.pane_id == pid)
+                            .map(|p| p.tab_id.clone())
+                    });
+                let name = id
+                    .as_deref()
+                    .and_then(|tid| {
+                        let s = snap.as_ref()?;
+                        s.tabs
+                            .iter()
+                            .chain(s.workspaces.iter().flat_map(|w| w.tabs.iter()))
+                            .find(|t| t.tab_id == tid)
+                            .map(crate::herdr::TabInfo::display_name)
+                    })
+                    .unwrap_or_default();
+                (id, name)
+            }
+            RenameTarget::Pane => {
+                let id = self
+                    .ctx
+                    .caller_pane_id
+                    .clone()
+                    .or_else(|| snap.as_ref().and_then(|s| s.focused_pane_id.clone()));
+                let name = id
+                    .as_deref()
+                    .and_then(|pid| {
+                        snap.as_ref()?
+                            .all_panes()
+                            .find(|p| p.pane_id == pid)
+                            .map(crate::herdr::PaneInfo::display_title)
+                    })
+                    .unwrap_or_default();
+                (id, name)
+            }
+        };
+        let Some(target_id) = target_id.filter(|id| !id.is_empty()) else {
+            self.status_message = Some("No active Herdr target to rename".to_string());
+            return;
+        };
+        self.rename_state = Some(RenameState {
+            target_id,
+            target,
+            input: current_name,
+        });
     }
 
     pub(super) fn handle_rename_key(&mut self, key: KeyEvent) {
@@ -521,14 +615,17 @@ impl App {
             KeyCode::Enter => {
                 let name = ren.input.trim();
                 if !name.is_empty() {
-                    let res = if ren.is_tab {
-                        self.ctx.client.tab_rename(&ren.target_id, name)
-                    } else {
-                        self.ctx.client.pane_rename(&ren.target_id, name)
+                    let res = match ren.target {
+                        RenameTarget::Workspace => {
+                            self.ctx.client.workspace_rename(&ren.target_id, name)
+                        }
+                        RenameTarget::Tab => self.ctx.client.tab_rename(&ren.target_id, name),
+                        RenameTarget::Pane => self.ctx.client.pane_rename(&ren.target_id, name),
                     };
                     if let Err(err) = res {
                         self.status_message = Some(format!("Rename error: {err}"));
                     } else {
+                        self.status_message = Some(format!("Renamed to '{name}'"));
                         self.cache.remove(&self.current_cache_key());
                         self.activate_current_tab();
                     }
@@ -576,5 +673,14 @@ impl App {
                 self.close_confirm = Some(cc);
             }
         }
+    }
+}
+
+fn rename_target_for_command(id: &str) -> Option<RenameTarget> {
+    match id {
+        "herdr_action:rename_workspace" => Some(RenameTarget::Workspace),
+        "herdr_action:rename_tab" => Some(RenameTarget::Tab),
+        "herdr_action:rename_pane" => Some(RenameTarget::Pane),
+        _ => None,
     }
 }

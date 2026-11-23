@@ -474,6 +474,19 @@ impl HerdrClient {
         self.cli_run(&["tab", "close", tab_id])
     }
 
+    pub fn workspace_rename(&self, workspace_id: &str, label: &str) -> Result<()> {
+        if self
+            .socket_call(
+                "workspace.rename",
+                json!({ "workspace_id": workspace_id, "label": label }),
+            )
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.cli_run(&["workspace", "rename", workspace_id, label])
+    }
+
     pub fn tab_rename(&self, tab_id: &str, label: &str) -> Result<()> {
         if self
             .socket_call("tab.rename", json!({ "tab_id": tab_id, "label": label }))

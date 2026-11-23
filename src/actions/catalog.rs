@@ -269,7 +269,13 @@ pub fn actions_for_item(
             ActionEntry::leaf(ActionKind::ListRemoteAgents, "List agents", "", "", false),
             ActionEntry::leaf(ActionKind::CopyId, "Copy host", "Ctrl+Y", "📎", false),
         ],
-        ItemPayload::Command { command_type, .. } => {
+        ItemPayload::Command {
+            command_type,
+            shell_command,
+            plugin_action,
+            herdr_subcommand,
+            ..
+        } => {
             let mut list = Vec::new();
             if command_type == "popup" {
                 push_target_actions(
@@ -290,21 +296,25 @@ pub fn actions_for_item(
                     "▶",
                     true,
                 ));
+                if shell_command.is_some() || herdr_subcommand.is_some() {
+                    list.push(ActionEntry::leaf(
+                        ActionKind::RunCommandInNewPane,
+                        "Run in new pane",
+                        "Ctrl+E",
+                        "◫",
+                        false,
+                    ));
+                }
+            }
+            if shell_command.is_some() || herdr_subcommand.is_some() || plugin_action.is_some() {
                 list.push(ActionEntry::leaf(
-                    ActionKind::RunCommandInNewPane,
-                    "Run in new pane",
-                    "Ctrl+E",
-                    "◫",
+                    ActionKind::CopyCommand,
+                    "Copy command",
+                    "Ctrl+Y",
+                    "📎",
                     false,
                 ));
             }
-            list.push(ActionEntry::leaf(
-                ActionKind::CopyCommand,
-                "Copy command",
-                "Ctrl+Y",
-                "📎",
-                false,
-            ));
             list
         }
         ItemPayload::Snippet { auto_submit, .. } => vec![
