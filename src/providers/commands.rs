@@ -560,7 +560,7 @@ key = "prefix+h"
             map.get("previous_tab").unwrap(),
             &vec!["prefix+p".to_string(), "shift+left".to_string()]
         );
-        assert!(map.get("new_worktree").unwrap().is_empty());
+        assert_eq!(map.get("new_worktree").unwrap(), &Vec::<String>::new());
     }
 
     #[test]

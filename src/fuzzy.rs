@@ -108,7 +108,7 @@ mod tests {
         let mut engine = FuzzyEngine::new();
         let out = engine.score_pair("", "src/main.rs", "").unwrap();
         assert_eq!(out.score, 0);
-        assert!(out.indices.is_empty());
+        assert_eq!(out.indices, [] as [u32; 0]);
     }
 
     #[test]
@@ -116,7 +116,7 @@ mod tests {
         let mut engine = FuzzyEngine::new();
         let out = engine.score_pair("mnrs", "src/main.rs", "").unwrap();
         assert!(out.score > 500);
-        assert!(!out.indices.is_empty());
+        assert_ne!(out.indices, [] as [u32; 0]);
     }
 
     #[test]
@@ -126,6 +126,6 @@ mod tests {
             .score_pair("claude", "workspace-1", "claude working")
             .unwrap();
         assert!(out.score > 0);
-        assert!(out.indices.is_empty());
+        assert_eq!(out.indices, [] as [u32; 0]);
     }
 }

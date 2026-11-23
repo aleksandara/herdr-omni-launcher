@@ -797,7 +797,7 @@ mod tests {
 
         // Pure-Rust fallback (`use_bat = false`) must jump to start = 150 - 25 = 125.
         let lines = preview_file(&file_path, Some(150), false);
-        assert!(!lines.is_empty());
+        assert_ne!(lines.as_slice(), []);
         assert_eq!(lines[0].to_string(), " 125 │ row 125");
         assert_eq!(lines[25].to_string(), " 150 │ row 150");
 

@@ -224,7 +224,7 @@ use std::path::PathBuf;
         assert_eq!(app.visible.len(), 1);
 
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert!(app.query.is_empty());
+        assert_eq!(app.query, "");
         assert!(app.items.is_empty());
         assert!(app.visible.is_empty());
 
@@ -254,7 +254,7 @@ use std::path::PathBuf;
         // Unhandled Ctrl+l / Alt+b must not insert characters into query.
         app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
         app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
-        assert!(app.query.is_empty());
+        assert_eq!(app.query, "");
 
         // Mouse clicks while input_modal is open do nothing.
         app.input_modal = Some(InputModal::AgentPrompt {
@@ -281,7 +281,7 @@ use std::path::PathBuf;
         let target = std::env::temp_dir();
         app.pivot_cwd(&target);
         assert_eq!(app.ctx.cwd, target);
-        assert!(app.query.is_empty());
+        assert_eq!(app.query, "");
         assert!(app.cache.is_empty());
         assert_eq!(app.active_tab, TabId::Files);
         assert_eq!(app.file_mode, FileSubMode::Files);
