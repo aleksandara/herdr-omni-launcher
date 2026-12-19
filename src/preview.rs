@@ -46,10 +46,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         }
         ItemPayload::HistoryCmd { command } => PreviewContent {
             title: "Shell History".to_string(),
-            lines: command
-                .lines()
-                .map(|l| Line::from(l.to_string()))
-                .collect(),
+            lines: command.lines().map(|l| Line::from(l.to_string())).collect(),
             tail_to_bottom: false,
             highlight_line: None,
         },
@@ -62,7 +59,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::from(format!("Snippet:  {title}")),
                 Line::from(format!(
                     "Submit:   {}",
-                    if *auto_submit { "paste + Enter" } else { "paste only" }
+                    if *auto_submit {
+                        "paste + Enter"
+                    } else {
+                        "paste only"
+                    }
                 )),
                 Line::default(),
             ];
@@ -102,7 +103,9 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::from(format!("URL:      http://localhost:{port}")),
                 Line::default(),
             ];
-            if let Ok(out) = Command::new("ps").args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,command"]).output()
+            if let Ok(out) = Command::new("ps")
+                .args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,command"])
+                .output()
                 && out.status.success()
             {
                 for l in String::from_utf8_lossy(&out.stdout).lines() {
@@ -134,7 +137,12 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::default(),
             ];
             if let Ok(out) = Command::new("ps")
-                .args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,stat,command"])
+                .args([
+                    "-p",
+                    pid,
+                    "-o",
+                    "pid,ppid,user,%cpu,%mem,etime,stat,command",
+                ])
                 .output()
                 && out.status.success()
             {
@@ -293,7 +301,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: format!("{} ({pane_id})", item.title),
                 lines,
                 tail_to_bottom: true,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::Workspace { workspace_id, cwd } => {
@@ -310,7 +318,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: item.title.clone(),
                 lines,
                 tail_to_bottom: false,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::Tab {
@@ -329,7 +337,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: item.title.clone(),
                 lines,
                 tail_to_bottom: false,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::Command {
@@ -364,7 +372,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: action_name.clone(),
                 lines,
                 tail_to_bottom: false,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::GitFile {
@@ -393,14 +401,12 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                     lines
                 },
                 tail_to_bottom: false,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::GitBranch { name, git_root } => {
-            let mut lines = run_git_preview(
-                git_root,
-                &["diff", "--stat", "--color=always", name, "--"],
-            );
+            let mut lines =
+                run_git_preview(git_root, &["diff", "--stat", "--color=always", name, "--"]);
             if !lines.is_empty() {
                 lines.push(Line::default());
             }
@@ -412,7 +418,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 title: format!("Branch: {name}"),
                 lines,
                 tail_to_bottom: false,
-            highlight_line: None,
+                highlight_line: None,
             }
         }
         ItemPayload::GitCommit {
@@ -440,43 +446,69 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
         },
         ItemPayload::GitDiffExpr { expr, git_root } => {
             let expr_args: Vec<&str> = expr.split_whitespace().collect();
-            let mut stat_args = vec!["diff", "--stat", "--color=always"];
-            stat_args.extend(expr_args.iter().copied());
+            let forbidden_flag = expr_args.iter().any(|tok| {
+                tok.starts_with("--output")
+                    || *tok == "--ext-diff"
+                    || *tok == "--no-index"
+                    || *tok == "--textconv"
+                    || tok.starts_with("--exec")
+            });
+            let lines = if forbidden_flag {
+                vec![Line::from(format!(
+                    "Disallowed flag in live diff preview: {expr}"
+                ))]
+            } else {
+                let mut stat_args = vec![
+                    "-c",
+                    "diff.external=",
+                    "diff",
+                    "--no-ext-diff",
+                    "--stat",
+                    "--color=always",
+                ];
+                stat_args.extend(expr_args.iter().copied());
 
-            let out = Command::new("git")
-                .args(&stat_args)
-                .current_dir(git_root)
-                .output();
+                let out = Command::new("git")
+                    .args(&stat_args)
+                    .current_dir(git_root)
+                    .output();
 
-            let lines = match out {
-                Ok(o) if !o.status.success() => {
-                    let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                    if err.is_empty() {
-                        vec![Line::from(format!("git diff failed for: {expr}"))]
-                    } else {
-                        err.lines().map(|l| Line::from(l.to_string())).collect()
+                match out {
+                    Ok(o) if !o.status.success() => {
+                        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                        if err.is_empty() {
+                            vec![Line::from(format!("git diff failed for: {expr}"))]
+                        } else {
+                            err.lines().map(|l| Line::from(l.to_string())).collect()
+                        }
                     }
+                    Ok(o) => {
+                        let mut out_lines: Vec<Line<'static>> =
+                            ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout))
+                                .into_iter()
+                                .take(MAX_PREVIEW_LINES / 2)
+                                .collect();
+                        if !out_lines.is_empty() {
+                            out_lines.push(Line::default());
+                        }
+                        let mut diff_args = vec![
+                            "-c",
+                            "diff.external=",
+                            "diff",
+                            "--no-ext-diff",
+                            "--color=always",
+                        ];
+                        diff_args.extend(expr_args);
+                        out_lines.extend(run_git_preview(git_root, &diff_args));
+                        out_lines.truncate(MAX_PREVIEW_LINES);
+                        if out_lines.is_empty() {
+                            vec![Line::from(format!("No differences for: {expr}"))]
+                        } else {
+                            out_lines
+                        }
+                    }
+                    Err(e) => vec![Line::from(format!("Failed to run git: {e}"))],
                 }
-                Ok(o) => {
-                    let mut out_lines: Vec<Line<'static>> =
-                        ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout))
-                            .into_iter()
-                            .take(MAX_PREVIEW_LINES / 2)
-                            .collect();
-                    if !out_lines.is_empty() {
-                        out_lines.push(Line::default());
-                    }
-                    let mut diff_args = vec!["diff", "--color=always"];
-                    diff_args.extend(expr_args);
-                    out_lines.extend(run_git_preview(git_root, &diff_args));
-                    out_lines.truncate(MAX_PREVIEW_LINES);
-                    if out_lines.is_empty() {
-                        vec![Line::from(format!("No differences for: {expr}"))]
-                    } else {
-                        out_lines
-                    }
-                }
-                Err(e) => vec![Line::from(format!("Failed to run git: {e}"))],
             };
 
             PreviewContent {
@@ -576,9 +608,8 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 && let Some(prev_tpl) = &src.preview_command
                 && !prev_tpl.trim().is_empty()
             {
-                let cmd = crate::providers::sources::expand_source_template(
-                    prev_tpl, raw_line, fields,
-                );
+                let cmd =
+                    crate::providers::sources::expand_source_template(prev_tpl, raw_line, fields);
                 if let Ok(out) = Command::new("sh")
                     .args(["-c", &cmd])
                     .current_dir(&ctx.cwd)
@@ -611,11 +642,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
     }
 }
 
-fn preview_file(
-    path: &Path,
-    highlight_line: Option<usize>,
-    use_bat: bool,
-) -> Vec<Line<'static>> {
+fn preview_file(path: &Path, highlight_line: Option<usize>, use_bat: bool) -> Vec<Line<'static>> {
     const MAX_SKIP_BYTES: usize = 2 * 1024 * 1024;
     if path.is_dir() {
         return preview_dir(path);
@@ -649,14 +676,14 @@ fn preview_file(
 
     if use_bat
         && let Ok(out) = Command::new("bat")
-        .args(&bat_args)
-        .arg("--")
-        .arg(path)
-        .env(
-            "BAT_THEME",
-            std::env::var("BAT_THEME").unwrap_or_else(|_| "base16-256".to_string()),
-        )
-        .output()
+            .args(&bat_args)
+            .arg("--")
+            .arg(path)
+            .env(
+                "BAT_THEME",
+                std::env::var("BAT_THEME").unwrap_or_else(|_| "base16-256".to_string()),
+            )
+            .output()
         && out.status.success()
     {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -704,7 +731,10 @@ fn preview_file(
 
 fn preview_dir(path: &Path) -> Vec<Line<'static>> {
     let Ok(entries) = std::fs::read_dir(path) else {
-        return vec![Line::from(format!("Cannot read directory {}", path.display()))];
+        return vec![Line::from(format!(
+            "Cannot read directory {}",
+            path.display()
+        ))];
     };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
@@ -803,7 +833,11 @@ mod tests {
 
         // Passing a directory to preview_file falls back to preview_dir instead of EISDIR error.
         let dir_lines = preview_file(&dir, None, false);
-        assert!(dir_lines.iter().any(|l| l.to_string().contains("sample.txt")));
+        assert!(
+            dir_lines
+                .iter()
+                .any(|l| l.to_string().contains("sample.txt"))
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -90,8 +90,10 @@ pub fn execute_action(
             if let Some(dir) = dir_path(item, &ctx.cwd) {
                 let new_pane = create_pane_for_launch(ctx, &dir)?;
                 if dir != ctx.cwd {
-                    ctx.client
-                        .pane_run(&new_pane, &format!("cd {}", shell_escape(&dir.to_string_lossy())))?;
+                    ctx.client.pane_run(
+                        &new_pane,
+                        &format!("cd {}", shell_escape(&dir.to_string_lossy())),
+                    )?;
                 }
             }
             Ok(ExecOutcome::CloseLauncher)
@@ -238,8 +240,10 @@ pub fn execute_action(
                 let new_pane = ctx
                     .client
                     .tab_create(ctx.caller_workspace_id.as_deref(), &ctx.cwd)?;
-                ctx.client
-                    .pane_run(&new_pane, &format!("herdr --remote {}", shell_escape(target)))?;
+                ctx.client.pane_run(
+                    &new_pane,
+                    &format!("herdr --remote {}", shell_escape(target)),
+                )?;
             }
             Ok(ExecOutcome::CloseLauncher)
         }
@@ -312,7 +316,8 @@ pub fn execute_action(
                         );
                     } else if command_type == "pane" {
                         let new_pane = create_pane_for_launch(ctx, &ctx.cwd)?;
-                        ctx.client.pane_run(&new_pane, &format!("{expanded}; exit"))?;
+                        ctx.client
+                            .pane_run(&new_pane, &format!("{expanded}; exit"))?;
                     } else {
                         let _ = Command::new("sh")
                             .args(["-c", &expanded])
@@ -547,10 +552,13 @@ pub fn execute_action(
                 branch, git_root, ..
             } = &item.payload
             {
-                let _ = Command::new("git")
-                    .args(["fetch", "origin", branch])
-                    .current_dir(git_root)
-                    .output();
+                validate_git_branch(branch)?;
+                run_checked(
+                    Command::new("git")
+                        .args(["fetch", "origin", "--", branch])
+                        .current_dir(git_root),
+                    "git fetch",
+                )?;
                 ctx.client.worktree_create(git_root, branch)?;
             }
             Ok(ExecOutcome::CloseLauncher)
@@ -565,22 +573,30 @@ pub fn execute_action(
                     git_root,
                     ..
                 } => {
-                    let _ = Command::new("git")
-                        .args(["fetch", "origin", branch])
-                        .current_dir(git_root)
-                        .output();
+                    validate_git_branch(branch)?;
+                    run_checked(
+                        Command::new("git")
+                            .args(["fetch", "origin", "--", branch])
+                            .current_dir(git_root),
+                        "git fetch",
+                    )?;
                     ctx.client.worktree_create(git_root, branch)?;
                     if let Ok(snap) = ctx.client.session_snapshot()
                         && let Some(pid) = snap.focused_pane_id
                     {
-                        let _ = ctx.client.agent_start(
+                        ctx.client.agent_start(
                             &format!("pr-{number}"),
                             &ctx.tools.default_agent,
                             &pid,
-                        );
+                        )?;
+                        let clean_title = sanitize_remote_text(title);
+                        let clean_url = sanitize_remote_text(url);
+                        let clean_branch = sanitize_remote_text(branch);
                         let _ = ctx.client.send_prompt_to_pane(
                             &pid,
-                            &format!("Review PR #{number}: {title} ({url}) on branch {branch}"),
+                            &format!(
+                                "Review PR #{number}: {clean_title} ({clean_url}) on branch {clean_branch}"
+                            ),
                         );
                     }
                 }
@@ -596,14 +612,16 @@ pub fn execute_action(
                     if let Ok(snap) = ctx.client.session_snapshot()
                         && let Some(pid) = snap.focused_pane_id
                     {
-                        let _ = ctx.client.agent_start(
+                        ctx.client.agent_start(
                             &format!("issue-{number}"),
                             &ctx.tools.default_agent,
                             &pid,
-                        );
+                        )?;
+                        let clean_title = sanitize_remote_text(title);
+                        let clean_url = sanitize_remote_text(url);
                         let _ = ctx.client.send_prompt_to_pane(
                             &pid,
-                            &format!("Work on issue #{number}: {title} ({url})"),
+                            &format!("Work on issue #{number}: {clean_title} ({clean_url})"),
                         );
                     }
                 }
@@ -631,6 +649,7 @@ pub fn execute_action(
         }
         ActionKind::KillPortProcess { force } => {
             if let ItemPayload::Port { pid, .. } = &item.payload {
+                validate_pid(pid)?;
                 let sig = if force { "-KILL" } else { "-TERM" };
                 run_checked(Command::new("kill").args([sig, pid]), "kill")?;
             }
@@ -638,6 +657,7 @@ pub fn execute_action(
         }
         ActionKind::KillProcess { force } => {
             if let ItemPayload::Process { pid, .. } = &item.payload {
+                validate_pid(pid)?;
                 let sig = if force { "-KILL" } else { "-TERM" };
                 run_checked(Command::new("kill").args([sig, pid]), "kill")?;
             }
@@ -655,7 +675,9 @@ pub fn execute_action(
         ActionKind::DockerExecIn(target) => {
             if let ItemPayload::Container { id, .. } = &item.payload {
                 let esc = shell_escape(id);
-                let cmd = format!("docker exec -it {esc} sh -c 'command -v bash >/dev/null && exec bash || exec sh'");
+                let cmd = format!(
+                    "docker exec -it {esc} sh -c 'command -v bash >/dev/null && exec bash || exec sh'"
+                );
                 return launch_command_at(ctx, target, &ctx.cwd, &cmd);
             }
             Ok(ExecOutcome::CloseLauncher)
@@ -855,7 +877,6 @@ pub fn execute_action(
     }
 }
 
-
 /// Launch `cmd` in `cwd` using the specified [`LaunchTarget`].
 pub fn launch_command_at(
     ctx: &AppContext,
@@ -888,30 +909,32 @@ pub fn launch_command_at(
 pub fn create_pane_for_launch(ctx: &AppContext, cwd: &Path) -> Result<String> {
     match ctx.config.effective_pane_strategy() {
         PaneStrategy::Tilish | PaneStrategy::Auto => {
-            let before: HashSet<String> = ctx
-                .client
-                .session_snapshot()
-                .map(|s| s.all_panes().map(|p| p.pane_id.clone()).collect())
-                .unwrap_or_default();
+            if let Ok(before_snap) = ctx.client.session_snapshot() {
+                let before: HashSet<String> =
+                    before_snap.all_panes().map(|p| p.pane_id.clone()).collect();
 
-            let mut parts = ctx.config.layout.tilish_action.splitn(2, '.');
-            let plugin_id = parts.next().unwrap_or("herdr-tilish");
-            let action_id = parts.next().unwrap_or("new-pane");
-            if ctx.client.plugin_action_invoke(plugin_id, action_id).is_ok()
-                && let Ok(snap) = ctx.client.session_snapshot()
-            {
-                if let Some(new_id) = snap
-                    .all_panes()
-                    .map(|p| &p.pane_id)
-                    .find(|id| !before.contains(*id))
+                let mut parts = ctx.config.layout.tilish_action.splitn(2, '.');
+                let plugin_id = parts.next().unwrap_or("herdr-tilish");
+                let action_id = parts.next().unwrap_or("new-pane");
+                if ctx
+                    .client
+                    .plugin_action_invoke(plugin_id, action_id)
+                    .is_ok()
+                    && let Ok(snap) = ctx.client.session_snapshot()
                 {
-                    return Ok(new_id.clone());
-                }
-                if let Some(fid) = snap.focused_pane_id
-                    && !before.contains(&fid)
-                    && Some(&fid) != ctx.caller_pane_id.as_ref()
-                {
-                    return Ok(fid);
+                    if let Some(new_id) = snap
+                        .all_panes()
+                        .map(|p| &p.pane_id)
+                        .find(|id| !before.contains(*id))
+                    {
+                        return Ok(new_id.clone());
+                    }
+                    if let Some(fid) = snap.focused_pane_id
+                        && !before.contains(&fid)
+                        && Some(&fid) != ctx.caller_pane_id.as_ref()
+                    {
+                        return Ok(fid);
+                    }
                 }
             }
             // Fallback to normal split if tilish plugin is unavailable
@@ -928,7 +951,6 @@ pub fn create_pane_for_launch(ctx: &AppContext, cwd: &Path) -> Result<String> {
         }
     }
 }
-
 
 /// Execute default batch action on multiple marked items.
 pub fn execute_batch_default(ctx: &AppContext, items: &[&LauncherItem]) -> Result<ExecOutcome> {
@@ -986,7 +1008,6 @@ pub fn batch_hunk_diff_command(ctx: &AppContext, items: &[&LauncherItem]) -> Opt
     }
 }
 
-
 /// Create a pane/tab at `cwd` and start an agent using `herdr agent start`.
 pub fn spawn_agent_at(
     ctx: &AppContext,
@@ -1025,3 +1046,27 @@ fn run_checked(cmd: &mut Command, label: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_git_branch(branch: &str) -> Result<()> {
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(anyhow!("Invalid git branch name: {branch:?}"));
+    }
+    Ok(())
+}
+
+fn sanitize_remote_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn validate_pid(pid: &str) -> Result<()> {
+    match pid.parse::<u32>() {
+        Ok(p) if p > 1 => Ok(()),
+        _ => Err(anyhow!("Invalid target PID: {pid:?}")),
+    }
+}

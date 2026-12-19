@@ -21,7 +21,11 @@ pub fn load_history(ctx: &AppContext) -> Vec<LauncherItem> {
         if let Ok(bytes) = std::fs::read(&path)
             && !bytes.is_empty()
         {
-            return parse_shell_history(&bytes);
+            let is_zsh = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains("zsh"));
+            return parse_shell_history_with_mode(&bytes, is_zsh);
         }
     }
     Vec::new()
@@ -64,10 +68,21 @@ fn has_odd_trailing_backslashes(s: &str) -> bool {
 }
 
 /// Parse zsh/bash history bytes into deduplicated [`LauncherItem`]s (most recent first).
+#[cfg(test)]
 #[must_use]
 pub fn parse_shell_history(bytes: &[u8]) -> Vec<LauncherItem> {
-    let decoded = unmetafy_zsh(bytes);
-    let text = String::from_utf8_lossy(&decoded);
+    parse_shell_history_with_mode(bytes, true)
+}
+
+fn parse_shell_history_with_mode(bytes: &[u8], is_zsh: bool) -> Vec<LauncherItem> {
+    let decoded_owned;
+    let decoded = if is_zsh {
+        decoded_owned = unmetafy_zsh(bytes);
+        decoded_owned.as_slice()
+    } else {
+        bytes
+    };
+    let text = String::from_utf8_lossy(decoded);
     let mut raw_cmds = Vec::new();
     let mut current = String::new();
 
@@ -142,7 +157,8 @@ mod tests {
 
     #[test]
     fn parses_and_deduplicates_zsh_extended_history_newest_first() {
-        let raw = b": 1700000001:0;git status\n: 1700000002:0;cargo test\n: 1700000003:0;git status\n";
+        let raw =
+            b": 1700000001:0;git status\n: 1700000002:0;cargo test\n: 1700000003:0;git status\n";
         let items = parse_shell_history(raw);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "git status");
