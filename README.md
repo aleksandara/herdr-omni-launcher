@@ -1,5 +1,7 @@
 # herdr-omni-launcher
 
+[![CI](https://github.com/aleksandara/herdr-omni-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/aleksandara/herdr-omni-launcher/actions/workflows/ci.yml)
+
 A fast, extensible, keyboard- and mouse-driven omni-launcher plugin for [Herdr](https://herdr.dev), built in Rust with `ratatui` and `crossterm`.
 
 ![herdr-omni-launcher demo](assets/demo.gif)
@@ -46,10 +48,56 @@ Only **Herdr** (v0.9.0+) and **Rust** (MSRV 1.88, for building) are required. Ev
 
 ## Installation
 
-### Build & Link
+### Herdr Plugin Manager (recommended)
 
-```bash
-git clone https://github.com/<your-user>/herdr-omni-launcher.git
+Install directly through Herdr (requires Rust 1.88+ to build locally, Linux or macOS):
+
+```sh
+herdr plugin install aleksandara/herdr-omni-launcher
+```
+
+Update later with:
+
+```sh
+herdr plugin update herdr-omni-launcher
+```
+
+### Homebrew (prebuilt, no Rust required)
+
+```sh
+brew tap aleksandara/tap
+brew install herdr-omni-launcher
+herdr plugin link "$(brew --prefix)/share/herdr-omni-launcher"
+```
+
+### Prebuilt Release Archive (verify SHA256)
+
+Download the archive for your platform along with `SHA256SUMS` from the [Releases](https://github.com/aleksandara/herdr-omni-launcher/releases) page, then verify the checksum before extracting:
+
+```sh
+# macOS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+
+# Linux
+sha256sum -c SHA256SUMS --ignore-missing
+
+# Optional: verify GitHub build provenance attestation (requires gh CLI)
+gh attestation verify herdr-omni-launcher-<version>-<target>.tar.gz --repo aleksandara/herdr-omni-launcher
+```
+
+Extract the archive and link the folder into Herdr:
+
+```sh
+tar -xzf herdr-omni-launcher-<version>-<target>.tar.gz
+herdr plugin link ./herdr-omni-launcher-<version>-<target>
+```
+
+### Build & Install from Source (local link)
+
+Requires Rust 1.88+ (Linux or macOS).
+
+```sh
+git clone https://github.com/aleksandara/herdr-omni-launcher.git
 cd herdr-omni-launcher
 cargo build --release
 herdr plugin link "$(pwd)"
@@ -211,6 +259,14 @@ Record a fresh, deterministic `assets/demo.gif` against a sandboxed mock Herdr d
 ./scripts/record-demo.sh
 ```
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-MIT
+Licensed under the [MIT License](LICENSE).
