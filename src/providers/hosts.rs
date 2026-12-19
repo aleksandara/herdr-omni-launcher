@@ -43,10 +43,7 @@ pub fn parse_machines_json(val: &Value) -> Vec<LauncherItem> {
             let id = raw_id.or(raw_label).or(raw_target)?.to_string();
             let label = raw_label.unwrap_or(&id).to_string();
             let target = raw_target.unwrap_or(&label).to_string();
-            let enabled = m
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let enabled = m.get("enabled").and_then(Value::as_bool).unwrap_or(true);
             let status = m
                 .get("status")
                 .and_then(Value::as_str)

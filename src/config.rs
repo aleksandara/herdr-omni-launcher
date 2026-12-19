@@ -319,7 +319,9 @@ fn is_auto(val: &str) -> bool {
 
 fn is_disabled_tool(val: &str) -> bool {
     let t = val.trim();
-    t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("off") || t.eq_ignore_ascii_case("false")
+    t.eq_ignore_ascii_case("none")
+        || t.eq_ignore_ascii_case("off")
+        || t.eq_ignore_ascii_case("false")
 }
 
 fn resolve_editor<F: Fn(&str) -> bool>(configured: &str, exists: &F) -> String {
@@ -542,10 +544,13 @@ pub fn config_file_path() -> Option<PathBuf> {
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
-        return Some(PathBuf::from(xdg).join("herdr/plugins/config/herdr-omni-launcher/config.toml"));
+        return Some(
+            PathBuf::from(xdg).join("herdr/plugins/config/herdr-omni-launcher/config.toml"),
+        );
     }
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join(".config/herdr/plugins/config/herdr-omni-launcher/config.toml"))
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h).join(".config/herdr/plugins/config/herdr-omni-launcher/config.toml")
+    })
 }
 
 /// Commented default configuration template printed by `--print-default-config` / `--init-config`.
@@ -723,10 +728,8 @@ pane_strategy = "tilish"
 
     #[test]
     fn invalid_config_file_records_load_warning() {
-        let path = std::env::temp_dir().join(format!(
-            "herdr-omni-bad-cfg-{}.toml",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("herdr-omni-bad-cfg-{}.toml", std::process::id()));
         std::fs::write(&path, "[tabs\nbroken = true").unwrap();
         let cfg = LauncherConfig::load_from(&path);
         let _ = std::fs::remove_file(&path);
@@ -757,7 +760,10 @@ pane_strategy = "tilish"
             ..ToolsConfig::default()
         };
         let resolved = ResolvedTools::resolve_with(&tools, |bin| {
-            matches!(bin, "hunk" | "lazygit" | "yazi" | "fd" | "rg" | "gh" | "docker" | "zoxide")
+            matches!(
+                bin,
+                "hunk" | "lazygit" | "yazi" | "fd" | "rg" | "gh" | "docker" | "zoxide"
+            )
         });
         assert_eq!(resolved.diff_tool.as_deref(), Some("hunk"));
         assert_eq!(resolved.git_ui, None); // explicitly disabled via "none"

@@ -93,13 +93,7 @@ pub fn parse_package_json_scripts(raw: &str, runner: &str, items: &mut Vec<Launc
             continue;
         };
         let cmd = format!("{runner} {}", shell_escape(name));
-        items.push(make_task_item(
-            "npm",
-            name,
-            cmd,
-            script.to_string(),
-            "📦",
-        ));
+        items.push(make_task_item("npm", name, cmd, script.to_string(), "📦"));
     }
 }
 
@@ -133,10 +127,7 @@ pub fn parse_makefile_targets(raw: &str, items: &mut Vec<LauncherItem>) {
             && !lhs.contains('$')
         {
             let target = lhs.trim();
-            if !target.is_empty()
-                && !target.contains(' ')
-                && !target.starts_with('%')
-            {
+            if !target.is_empty() && !target.contains(' ') && !target.starts_with('%') {
                 let mut body_lines = Vec::new();
                 let mut j = i + 1;
                 while j < lines.len() && lines[j].starts_with('\t') {
@@ -250,7 +241,13 @@ pub fn parse_cargo_tasks(raw: &str, items: &mut Vec<LauncherItem>) {
         ("clippy", "cargo clippy --all-targets -- -D warnings"),
         ("build", "cargo build --release"),
     ] {
-        items.push(make_task_item("cargo", name, cmd.to_string(), cmd.to_string(), "🦀"));
+        items.push(make_task_item(
+            "cargo",
+            name,
+            cmd.to_string(),
+            cmd.to_string(),
+            "🦀",
+        ));
     }
     if let Ok(table) = toml::from_str::<toml::Table>(raw)
         && let Some(bins) = table.get("bin").and_then(toml::Value::as_array)
@@ -260,7 +257,13 @@ pub fn parse_cargo_tasks(raw: &str, items: &mut Vec<LauncherItem>) {
                 && !name.is_empty()
             {
                 let cmd = format!("cargo run --bin {}", shell_escape(name));
-                items.push(make_task_item("cargo", &format!("run {name}"), cmd.clone(), cmd, "🦀"));
+                items.push(make_task_item(
+                    "cargo",
+                    &format!("run {name}"),
+                    cmd.clone(),
+                    cmd,
+                    "🦀",
+                ));
             }
         }
     }
@@ -287,7 +290,12 @@ fn load_mise_tasks(root: &Path, items: &mut Vec<LauncherItem>) {
     }
 
     // 2. File tasks in mise-tasks/, .mise/tasks/, mise/tasks/, .config/mise/tasks/
-    for dir_rel in ["mise-tasks", ".mise/tasks", "mise/tasks", ".config/mise/tasks"] {
+    for dir_rel in [
+        "mise-tasks",
+        ".mise/tasks",
+        "mise/tasks",
+        ".config/mise/tasks",
+    ] {
         let dir = root.join(dir_rel);
         if dir.is_dir() {
             load_mise_file_tasks(&dir, &dir, &mut seen, items);
@@ -333,7 +341,11 @@ pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut 
                 ));
             }
             toml::Value::Table(tbl) => {
-                if tbl.get("hide").and_then(toml::Value::as_bool).unwrap_or(false) {
+                if tbl
+                    .get("hide")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(false)
+                {
                     continue;
                 }
                 let desc = tbl
@@ -521,10 +533,22 @@ hide = true
         let mut items = Vec::new();
         parse_mise_toml_tasks(raw, &mut seen, &mut items);
         assert_eq!(items.len(), 3);
-        assert!(items.iter().any(|i| i.title == "mise: build" && i.subtitle == "cargo build --release"));
+        assert!(
+            items
+                .iter()
+                .any(|i| i.title == "mise: build" && i.subtitle == "cargo build --release")
+        );
         assert!(items.iter().any(|i| i.title == "mise: ci"));
-        assert!(items.iter().any(|i| i.title == "mise: dev" && i.subtitle == "Run dev server"));
-        assert!(!items.iter().any(|i| i.title.contains("_private") || i.title.contains("secret")));
+        assert!(
+            items
+                .iter()
+                .any(|i| i.title == "mise: dev" && i.subtitle == "Run dev server")
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.title.contains("_private") || i.title.contains("secret"))
+        );
 
         // Verify file tasks in nested mise-tasks/db/migrate -> `db:migrate`
         let tmp = std::env::temp_dir().join(format!("herdr-mise-test-{}", std::process::id()));

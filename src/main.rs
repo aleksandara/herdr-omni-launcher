@@ -55,8 +55,9 @@ fn main() -> Result<()> {
     }
 
     if cli.init_config {
-        let path = config::config_file_path()
-            .ok_or_else(|| anyhow::anyhow!("Could not determine config directory ($HOME / $XDG_CONFIG_HOME)"))?;
+        let path = config::config_file_path().ok_or_else(|| {
+            anyhow::anyhow!("Could not determine config directory ($HOME / $XDG_CONFIG_HOME)")
+        })?;
         if path.exists() {
             println!("Config already exists: {}", path.display());
             return Ok(());

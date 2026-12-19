@@ -4,7 +4,12 @@ use crate::model::{AppContext, ItemPayload, LauncherItem};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub(super) fn render_custom_command(ctx: &AppContext, item: &LauncherItem, template: &str, dir: &Path) -> String {
+pub(super) fn render_custom_command(
+    ctx: &AppContext,
+    item: &LauncherItem,
+    template: &str,
+    dir: &Path,
+) -> String {
     let path_str = file_or_dir_path(item).map_or_else(
         || shell_escape(&dir.to_string_lossy()),
         |p| shell_escape(&p.to_string_lossy()),
@@ -95,7 +100,6 @@ pub(super) fn render_custom_command(ctx: &AppContext, item: &LauncherItem, templ
     out
 }
 
-
 pub(super) fn paste_string_for_item(ctx: &AppContext, item: &LauncherItem) -> Option<String> {
     if let ItemPayload::HistoryCmd { command } = &item.payload {
         return Some(command.clone());
@@ -139,7 +143,6 @@ pub fn batch_paste_string(ctx: &AppContext, items: &[&LauncherItem]) -> Option<S
     }
     (!out.is_empty()).then_some(out)
 }
-
 
 pub(super) fn file_or_dir_path(item: &LauncherItem) -> Option<std::path::PathBuf> {
     match &item.payload {
@@ -204,7 +207,6 @@ pub fn parse_spawn_agent_input(input: &str) -> (&str, &str) {
     (kind, name)
 }
 
-
 /// Build an editor launch command, jumping to `line` when provided.
 #[must_use]
 pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> String {
@@ -227,7 +229,6 @@ pub fn editor_open_command(editor: &str, path: &Path, line: Option<usize>) -> St
         format!("{editor} {escaped}:{ln}")
     }
 }
-
 
 pub(crate) fn shell_escape(s: &str) -> String {
     if !s.is_empty()
@@ -304,4 +305,3 @@ pub(crate) fn copy_to_clipboard(text: &str) {
         }
     }
 }
-

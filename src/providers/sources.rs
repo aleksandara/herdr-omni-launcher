@@ -41,7 +41,11 @@ pub fn load_custom_source(ctx: &AppContext, source_idx: usize) -> Vec<LauncherIt
     parse_source_lines(
         source_idx,
         &src.name,
-        if src.icon.is_empty() { "⚡" } else { &src.icon },
+        if src.icon.is_empty() {
+            "⚡"
+        } else {
+            &src.icon
+        },
         src.delimiter.as_deref(),
         &lines,
     )
@@ -64,10 +68,15 @@ pub fn parse_source_lines(
                 return None;
             }
             let fields: Vec<String> = match delimiter {
-                Some(d) if !d.is_empty() => trimmed.split(d).map(|s| s.trim().to_string()).collect(),
+                Some(d) if !d.is_empty() => {
+                    trimmed.split(d).map(|s| s.trim().to_string()).collect()
+                }
                 _ => trimmed.split_whitespace().map(str::to_string).collect(),
             };
-            let title = fields.first().cloned().unwrap_or_else(|| trimmed.to_string());
+            let title = fields
+                .first()
+                .cloned()
+                .unwrap_or_else(|| trimmed.to_string());
             let subtitle = if fields.len() > 1 {
                 fields[1..].join(" · ")
             } else {

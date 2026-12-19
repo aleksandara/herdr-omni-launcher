@@ -1,8 +1,6 @@
 //! Listening TCP ports (`lsof`) and running OS processes (`ps`) provider.
 
-use crate::model::{
-    AppContext, ItemKind, ItemPayload, LauncherItem, ProcessSubMode, StatusTone,
-};
+use crate::model::{AppContext, ItemKind, ItemPayload, LauncherItem, ProcessSubMode, StatusTone};
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
@@ -288,10 +286,7 @@ pub fn parse_ps_output(text: &str, items: &mut Vec<LauncherItem>) {
         parsed.push((cpu_val, mem_val, item));
     }
 
-    parsed.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| b.1.total_cmp(&a.1))
-    });
+    parsed.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
     for (_, _, item) in parsed.into_iter().take(MAX_PROCESSES) {
         items.push(item);
     }
@@ -366,7 +361,10 @@ pub fn parse_docker_ps_json(text: &str, items: &mut Vec<LauncherItem>) {
             meta: if running {
                 "docker:up".to_string()
             } else {
-                format!("docker:{}", if state.is_empty() { "stopped" } else { &state })
+                format!(
+                    "docker:{}",
+                    if state.is_empty() { "stopped" } else { &state }
+                )
             },
             shortcut: None,
             indent: 0,

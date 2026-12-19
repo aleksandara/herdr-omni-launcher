@@ -105,7 +105,10 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
     let area = frame.area();
     let t = state.theme;
 
-    frame.render_widget(Block::default().style(Style::default().bg(t.panel_bg)), area);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(t.panel_bg)),
+        area,
+    );
 
     let has_sub_bar = matches!(
         state.active_tab,
@@ -155,13 +158,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &UiState<'_>, regions: &mut UiRegions)
     }
 }
 
-
-fn render_tab_bar(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &UiState<'_>,
-    regions: &mut UiRegions,
-) {
+fn render_tab_bar(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, regions: &mut UiRegions) {
     let t = state.theme;
     let mut spans = Vec::new();
     let mut x = area.x;
@@ -219,12 +216,7 @@ fn render_tab_bar(
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn render_sub_bar(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &UiState<'_>,
-    regions: &mut UiRegions,
-) {
+fn render_sub_bar(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, regions: &mut UiRegions) {
     let t = state.theme;
     let mut spans = vec![Span::styled(" ", Style::default().bg(t.surface_dim))];
     let mut x = area.x + 1;
@@ -358,10 +350,7 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
             Style::default().fg(t.green).add_modifier(Modifier::BOLD),
         ));
     } else if state.is_loading {
-        spans.push(Span::styled(
-            "  ⟳ loading…",
-            Style::default().fg(t.yellow),
-        ));
+        spans.push(Span::styled("  ⟳ loading…", Style::default().fg(t.yellow)));
     } else if state.query.is_empty() {
         let hint = match (state.active_tab, state.scope_filter) {
             (_, s) if s != ScopeFilter::None => "  Backspace clears filter · Type to search",
@@ -390,13 +379,7 @@ fn render_search_box(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>) {
     frame.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
-
-fn render_footer(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &UiState<'_>,
-    regions: &mut UiRegions,
-) {
+fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, regions: &mut UiRegions) {
     let t = state.theme;
     let hints = if let Some(msg) = state.status_message {
         format!(" {msg}")
@@ -404,7 +387,10 @@ fn render_footer(
         && let Some(item) = state.items.get(row.item_idx)
         && !item.subtitle.is_empty()
     {
-        format!(" {}  ·  Tab: switch · Enter: run · ^P: preview", item.subtitle)
+        format!(
+            " {}  ·  Tab: switch · Enter: run · ^P: preview",
+            item.subtitle
+        )
     } else {
         " Tab: switch · ↑↓: nav · Enter: run · ^K: actions · ^P: preview · Esc: close".to_string()
     };
@@ -422,12 +408,8 @@ fn render_footer(
         if pad > 0 {
             spans.push(Span::styled(" ".repeat(pad as usize), Style::default()));
         }
-        regions.actions_button = Rect::new(
-            area.right().saturating_sub(btn_len),
-            area.y,
-            btn_len,
-            1,
-        );
+        regions.actions_button =
+            Rect::new(area.right().saturating_sub(btn_len), area.y, btn_len, 1);
         spans.push(Span::styled(
             action_btn,
             Style::default()
@@ -469,9 +451,13 @@ fn truncate_to_width(text: &str, max_width: usize) -> String {
     out
 }
 
-
 #[must_use]
-pub fn compute_scroll_offset(selected: usize, current: usize, height: usize, total: usize) -> usize {
+pub fn compute_scroll_offset(
+    selected: usize,
+    current: usize,
+    height: usize,
+    total: usize,
+) -> usize {
     if total == 0 || height == 0 {
         return 0;
     }
@@ -540,9 +526,7 @@ mod tests {
             status_message: None,
         };
         let mut regions = UiRegions::default();
-        terminal
-            .draw(|f| draw(f, &state, &mut regions))
-            .unwrap();
+        terminal.draw(|f| draw(f, &state, &mut regions)).unwrap();
         assert_eq!(regions.tabs.len(), TabId::ALL.len());
         assert_eq!(regions.file_sub_tabs.len(), FileSubMode::ALL.len());
     }
@@ -555,7 +539,15 @@ mod tests {
         let preview = PreviewContent::default();
         let collapsed = HashSet::new();
         let actions: Vec<ActionEntry> = (0..15)
-            .map(|i| ActionEntry::leaf(ActionKind::CopyPath, format!("Action {i}"), "Enter", "", i == 0))
+            .map(|i| {
+                ActionEntry::leaf(
+                    ActionKind::CopyPath,
+                    format!("Action {i}"),
+                    "Enter",
+                    "",
+                    i == 0,
+                )
+            })
             .collect();
 
         for (w, h) in [(20, 5), (30, 8), (10, 4)] {
@@ -593,7 +585,9 @@ mod tests {
                 action_selected: 12,
                 action_submenu_title: None,
                 input_modal: Some(("Prompt", "Enter text", "hello")),
-                status_message: Some("A very long status message that should truncate before the actions button"),
+                status_message: Some(
+                    "A very long status message that should truncate before the actions button",
+                ),
             };
             let mut regions = UiRegions::default();
             terminal.draw(|f| draw(f, &state, &mut regions)).unwrap();

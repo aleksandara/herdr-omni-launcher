@@ -33,12 +33,7 @@ pub(super) fn render_body(
     }
 }
 
-fn render_list(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &UiState<'_>,
-    regions: &mut UiRegions,
-) {
+fn render_list(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, regions: &mut UiRegions) {
     let t = state.theme;
     let block = Block::default()
         .borders(Borders::ALL)
@@ -54,7 +49,12 @@ fn render_list(
         return;
     }
 
-    let offset = compute_scroll_offset(state.selected, state.scroll_offset, height, state.visible.len());
+    let offset = compute_scroll_offset(
+        state.selected,
+        state.scroll_offset,
+        height,
+        state.visible.len(),
+    );
     regions.list_scroll_offset = offset;
 
     if state.visible.is_empty() {
@@ -152,9 +152,10 @@ fn build_list_item<'a>(
     }
 
     // Item icon
-    let icon_fg = item
-        .icon_color
-        .map_or_else(|| tone_color(item.status_tone, t), |(r, g, b)| Color::Rgb(r, g, b));
+    let icon_fg = item.icon_color.map_or_else(
+        || tone_color(item.status_tone, t),
+        |(r, g, b)| Color::Rgb(r, g, b),
+    );
     spans.push(Span::styled(
         format!("{} ", item.icon),
         Style::default().bg(row_bg).fg(icon_fg),
@@ -174,7 +175,13 @@ fn build_list_item<'a>(
         .fg(t.accent)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
 
-    append_highlighted_spans(&mut spans, &item.title, match_indices, title_style, hl_style);
+    append_highlighted_spans(
+        &mut spans,
+        &item.title,
+        match_indices,
+        title_style,
+        hl_style,
+    );
 
     // Subtitle / meta
     if !item.subtitle.is_empty() && item.kind != ItemKind::Workspace {
@@ -196,10 +203,7 @@ fn build_list_item<'a>(
         let rt_len = Span::raw(rt).width() + 2;
         if (width as usize) > used + rt_len + 2 {
             let pad = (width as usize) - used - rt_len;
-            spans.push(Span::styled(
-                " ".repeat(pad),
-                Style::default().bg(row_bg),
-            ));
+            spans.push(Span::styled(" ".repeat(pad), Style::default().bg(row_bg)));
             spans.push(Span::styled(
                 format!(" {rt} "),
                 Style::default().bg(row_bg).fg(t.mauve),
@@ -210,12 +214,7 @@ fn build_list_item<'a>(
     ListItem::new(Line::from(spans)).style(Style::default().bg(row_bg))
 }
 
-fn render_preview(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &UiState<'_>,
-    regions: &mut UiRegions,
-) {
+fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, regions: &mut UiRegions) {
     let t = state.theme;
     let title = if state.preview.title.is_empty() {
         " Preview ".to_string()
@@ -224,7 +223,10 @@ fn render_preview(
     };
 
     let block = Block::default()
-        .title(Span::styled(title, Style::default().fg(t.accent).add_modifier(Modifier::BOLD)))
+        .title(Span::styled(
+            title,
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        ))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(t.border))
         .style(Style::default().bg(t.panel_bg));
@@ -240,7 +242,9 @@ fn render_preview(
         let w = line.width();
         visual_rows += if w == 0 { 1 } else { w.div_ceil(inner_width) };
     }
-    let max_scroll = visual_rows.saturating_sub(inner_height).min(u16::MAX as usize) as u16;
+    let max_scroll = visual_rows
+        .saturating_sub(inner_height)
+        .min(u16::MAX as usize) as u16;
     let scroll_y = match state.preview_scroll {
         Some(s) => s.min(max_scroll),
         None if state.preview.tail_to_bottom && inner_height > 0 => max_scroll,
@@ -320,7 +324,11 @@ fn render_preview(
                 if y < start.1 || y > end.1 {
                     continue;
                 }
-                let x_start = if y == start.1 { start.0.max(inner.x) } else { inner.x };
+                let x_start = if y == start.1 {
+                    start.0.max(inner.x)
+                } else {
+                    inner.x
+                };
                 let x_end = if y == end.1 { end.0.min(max_x) } else { max_x };
                 for x in x_start..=x_end {
                     if let Some(cell) = buf.cell_mut((x, y)) {
@@ -379,7 +387,6 @@ pub fn extract_preview_selection(
     out_lines.join("\n")
 }
 
-
 fn append_highlighted_spans<'a>(
     spans: &mut Vec<Span<'a>>,
     text: &'a str,
@@ -403,7 +410,10 @@ fn append_highlighted_spans<'a>(
         let is_hl = idx_pos < indices.len() && (indices[idx_pos] as usize) == char_idx;
         if char_idx > 0 && is_hl != current_hl {
             let slice = &text[byte_start..b_idx];
-            spans.push(Span::styled(slice, if current_hl { highlight } else { normal }));
+            spans.push(Span::styled(
+                slice,
+                if current_hl { highlight } else { normal },
+            ));
             byte_start = b_idx;
         }
         current_hl = is_hl;

@@ -45,13 +45,7 @@ pub fn actions_for_item(
         }
         ItemPayload::Project { .. } => {
             let mut list = vec![
-                ActionEntry::leaf(
-                    ActionKind::OpenProject,
-                    "Open project",
-                    "Enter",
-                    "🚀",
-                    true,
-                ),
+                ActionEntry::leaf(ActionKind::OpenProject, "Open project", "Enter", "🚀", true),
                 ActionEntry::leaf(
                     ActionKind::PivotCwd,
                     "Browse here",
@@ -59,13 +53,7 @@ pub fn actions_for_item(
                     "📂",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::CreateTabInDir,
-                    "New tab",
-                    "Ctrl+T",
-                    "🗂",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::CreateTabInDir, "New tab", "Ctrl+T", "🗂", false),
             ];
             push_target_actions(
                 &mut list,
@@ -88,13 +76,7 @@ pub fn actions_for_item(
         }
         ItemPayload::Dir { .. } => {
             let mut list = vec![
-                ActionEntry::leaf(
-                    ActionKind::PasteToPane,
-                    "Paste path",
-                    "Enter",
-                    "📋",
-                    true,
-                ),
+                ActionEntry::leaf(ActionKind::PasteToPane, "Paste path", "Enter", "📋", true),
                 ActionEntry::leaf(
                     ActionKind::PivotCwd,
                     "Browse here",
@@ -102,13 +84,7 @@ pub fn actions_for_item(
                     "📂",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::CreateTabInDir,
-                    "New tab",
-                    "Ctrl+T",
-                    "🗂",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::CreateTabInDir, "New tab", "Ctrl+T", "🗂", false),
                 ActionEntry::leaf(
                     ActionKind::CreateWorkspaceInDir,
                     "New workspace",
@@ -182,13 +158,7 @@ pub fn actions_for_item(
                     "▾",
                     false,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::CreateTabInDir,
-                    "New tab",
-                    "Ctrl+T",
-                    "🗂",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::CreateTabInDir, "New tab", "Ctrl+T", "🗂", false),
             ];
             push_target_actions(
                 &mut list,
@@ -347,7 +317,13 @@ pub fn actions_for_item(
             ActionEntry::leaf(ActionKind::CopyCommand, "Copy snippet", "Ctrl+Y", "", false),
         ],
         ItemPayload::HistoryCmd { .. } => vec![
-            ActionEntry::leaf(ActionKind::PasteToPane, "Paste command", "Enter", "📋", true),
+            ActionEntry::leaf(
+                ActionKind::PasteToPane,
+                "Paste command",
+                "Enter",
+                "📋",
+                true,
+            ),
             ActionEntry::leaf(ActionKind::RunCommandInPane, "Run in pane", "", "▶", false),
             ActionEntry::leaf(
                 ActionKind::RunCommandInNewPane,
@@ -536,20 +512,8 @@ pub fn actions_for_item(
                     "",
                     true,
                 ),
-                ActionEntry::leaf(
-                    ActionKind::PivotCwd,
-                    "Browse here",
-                    "Ctrl+Enter",
-                    "",
-                    false,
-                ),
-                ActionEntry::leaf(
-                    ActionKind::CreateTabInDir,
-                    "New tab",
-                    "Ctrl+T",
-                    "🗂",
-                    false,
-                ),
+                ActionEntry::leaf(ActionKind::PivotCwd, "Browse here", "Ctrl+Enter", "", false),
+                ActionEntry::leaf(ActionKind::CreateTabInDir, "New tab", "Ctrl+T", "🗂", false),
                 ActionEntry::leaf(
                     ActionKind::CreateWorkspaceInDir,
                     "New workspace",
@@ -850,9 +814,9 @@ fn push_target_actions<F>(
 fn item_context_tag(item: &LauncherItem) -> &'static str {
     match &item.payload {
         ItemPayload::File { .. } | ItemPayload::SearchMatch { .. } => "file",
-        ItemPayload::Dir { .. }
-        | ItemPayload::Project { .. }
-        | ItemPayload::GitWorktree { .. } => "dir",
+        ItemPayload::Dir { .. } | ItemPayload::Project { .. } | ItemPayload::GitWorktree { .. } => {
+            "dir"
+        }
         ItemPayload::GitFile { .. }
         | ItemPayload::GitBranch { .. }
         | ItemPayload::GitCommit { .. }

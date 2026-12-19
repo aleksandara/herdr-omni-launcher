@@ -17,7 +17,9 @@ pub(super) fn render_input_modal(
     input: &str,
 ) {
     let width = area.width.min(72);
-    let height = 6u16.min(area.height.saturating_sub(2).max(1)).min(area.height);
+    let height = 6u16
+        .min(area.height.saturating_sub(2).max(1))
+        .min(area.height);
     if width == 0 || height == 0 {
         return;
     }
@@ -68,7 +70,6 @@ pub(super) fn render_input_modal(
     frame.render_widget(Paragraph::new(input_line), chunks[2]);
 }
 
-
 pub(super) fn render_actions_modal(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -109,7 +110,11 @@ pub(super) fn render_actions_modal(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)])
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(1),
+        ])
         .split(inner);
 
     let filter_line = Line::from(vec![
@@ -177,4 +182,3 @@ pub(super) fn render_actions_modal(
 
     frame.render_widget(List::new(rows), chunks[2]);
 }
-

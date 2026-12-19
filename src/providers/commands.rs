@@ -206,10 +206,7 @@ fn load_user_commands(items: &mut Vec<LauncherItem>) {
 }
 
 fn load_plugin_actions(ctx: &AppContext, items: &mut Vec<LauncherItem>) {
-    let Ok(val) = ctx
-        .client
-        .cli_json(&["plugin", "action", "list", "--json"])
-    else {
+    let Ok(val) = ctx.client.cli_json(&["plugin", "action", "list", "--json"]) else {
         return;
     };
 
@@ -366,12 +363,26 @@ fn load_herdr_internal_actions(items: &mut Vec<LauncherItem>) {
     let fallbacks: &[(&str, &[&str], &str)] = &[
         (
             "split_vertical",
-            &["pane", "split", "--current", "--direction", "right", "--focus"],
+            &[
+                "pane",
+                "split",
+                "--current",
+                "--direction",
+                "right",
+                "--focus",
+            ],
             "prefix+v",
         ),
         (
             "split_horizontal",
-            &["pane", "split", "--current", "--direction", "down", "--focus"],
+            &[
+                "pane",
+                "split",
+                "--current",
+                "--direction",
+                "down",
+                "--focus",
+            ],
             "prefix+-",
         ),
         ("new_tab", &["tab", "create", "--focus"], "prefix+c"),
@@ -455,10 +466,7 @@ pub fn parse_default_config_keys(text: &str) -> BTreeMap<String, Vec<String>> {
             continue;
         };
         let action = lhs.trim();
-        if action.is_empty()
-            || action.contains(' ')
-            || NON_ACTION_KEYS.contains(&action)
-        {
+        if action.is_empty() || action.contains(' ') || NON_ACTION_KEYS.contains(&action) {
             continue;
         }
         if let Some(keys) = parse_binding_value(rhs.trim()) {
@@ -500,8 +508,22 @@ fn dispatch_for_action(action: &str) -> Option<Vec<String>> {
         "close_workspace" => &["workspace", "close", "--current"],
         "new_tab" => &["tab", "create", "--focus"],
         "close_tab" => &["tab", "close", "--current"],
-        "split_vertical" => &["pane", "split", "--current", "--direction", "right", "--focus"],
-        "split_horizontal" => &["pane", "split", "--current", "--direction", "down", "--focus"],
+        "split_vertical" => &[
+            "pane",
+            "split",
+            "--current",
+            "--direction",
+            "right",
+            "--focus",
+        ],
+        "split_horizontal" => &[
+            "pane",
+            "split",
+            "--current",
+            "--direction",
+            "down",
+            "--focus",
+        ],
         "close_pane" => &["pane", "close", "--current"],
         "zoom" | "fullscreen" => &["pane", "zoom", "--current", "--toggle"],
         "clear_pane" => &["pane", "clear", "--current"],

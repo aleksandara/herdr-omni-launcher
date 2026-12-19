@@ -845,14 +845,12 @@ impl ScopeFilter {
             ScopeFilter::Commands => {
                 matches!(item.kind, ItemKind::Command | ItemKind::PluginAction)
             }
-            ScopeFilter::Staged => matches!(
-                item.payload,
-                ItemPayload::GitFile { staged: true, .. }
-            ),
-            ScopeFilter::Unstaged => matches!(
-                item.payload,
-                ItemPayload::GitFile { staged: false, .. }
-            ),
+            ScopeFilter::Staged => {
+                matches!(item.payload, ItemPayload::GitFile { staged: true, .. })
+            }
+            ScopeFilter::Unstaged => {
+                matches!(item.payload, ItemPayload::GitFile { staged: false, .. })
+            }
         }
     }
 }

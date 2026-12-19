@@ -368,43 +368,44 @@ fn load_worktrees(root: &Path, items: &mut Vec<LauncherItem>) {
     let mut cur_branch = String::new();
     let mut cur_bare = false;
 
-    let flush = |path: Option<PathBuf>, branch: String, is_bare: bool, items: &mut Vec<LauncherItem>| {
-        let Some(p) = path else {
-            return;
+    let flush =
+        |path: Option<PathBuf>, branch: String, is_bare: bool, items: &mut Vec<LauncherItem>| {
+            let Some(p) = path else {
+                return;
+            };
+            let label = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("worktree")
+                .to_string();
+            let b = if is_bare {
+                "bare".to_string()
+            } else if branch.is_empty() {
+                "detached".to_string()
+            } else {
+                branch
+            };
+            items.push(LauncherItem {
+                id: format!("git_wt:{}", p.display()),
+                kind: ItemKind::GitWorktree,
+                title: label,
+                subtitle: p.to_string_lossy().to_string(),
+                meta: b.clone(),
+                shortcut: None,
+                indent: 0,
+                tree_key: None,
+                parent_keys: Vec::new(),
+                has_children: false,
+                is_focused: false,
+                status_glyph: None,
+                status_tone: StatusTone::Accent,
+                icon: "🌲".to_string(),
+                icon_color: None,
+                search_extra: format!("worktree {b} {}", p.display()),
+                score_boost: 15,
+                payload: ItemPayload::GitWorktree { path: p, branch: b },
+            });
         };
-        let label = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("worktree")
-            .to_string();
-        let b = if is_bare {
-            "bare".to_string()
-        } else if branch.is_empty() {
-            "detached".to_string()
-        } else {
-            branch
-        };
-        items.push(LauncherItem {
-            id: format!("git_wt:{}", p.display()),
-            kind: ItemKind::GitWorktree,
-            title: label,
-            subtitle: p.to_string_lossy().to_string(),
-            meta: b.clone(),
-            shortcut: None,
-            indent: 0,
-            tree_key: None,
-            parent_keys: Vec::new(),
-            has_children: false,
-            is_focused: false,
-            status_glyph: None,
-            status_tone: StatusTone::Accent,
-            icon: "🌲".to_string(),
-            icon_color: None,
-            search_extra: format!("worktree {b} {}", p.display()),
-            score_boost: 15,
-            payload: ItemPayload::GitWorktree { path: p, branch: b },
-        });
-    };
 
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if line.is_empty() {

@@ -88,9 +88,7 @@ pub fn load_search(ctx: &AppContext, query: &str) -> Vec<LauncherItem> {
             }
             let status = child.wait().ok();
             // Exit code 0 (matches) and 1 (no matches) are authoritative; do not fall back.
-            if !items.is_empty()
-                || status.is_some_and(|s| matches!(s.code(), Some(0 | 1)))
-            {
+            if !items.is_empty() || status.is_some_and(|s| matches!(s.code(), Some(0 | 1))) {
                 return items;
             }
         }
@@ -259,7 +257,9 @@ fn search_pane_outputs(ctx: &AppContext, pattern: &str) -> Vec<LauncherItem> {
     let Ok(snap) = ctx.client.session_snapshot() else {
         return Vec::new();
     };
-    let extract_only = pattern.is_empty() || pattern.eq_ignore_ascii_case("refs") || pattern.eq_ignore_ascii_case("urls");
+    let extract_only = pattern.is_empty()
+        || pattern.eq_ignore_ascii_case("refs")
+        || pattern.eq_ignore_ascii_case("urls");
     if !extract_only && pattern.len() < 2 {
         return Vec::new();
     }
@@ -332,7 +332,12 @@ pub fn extract_pane_references(
         }
         let text = line.to_string();
         for tok in text.split_whitespace() {
-            let clean_tok = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '\'' | '"' | ',' | ';'));
+            let clean_tok = tok.trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '(' | ')' | '[' | ']' | '<' | '>' | '\'' | '"' | ',' | ';'
+                )
+            });
             if clean_tok.starts_with("https://") || clean_tok.starts_with("http://") {
                 if seen.insert(clean_tok.to_string()) {
                     out.push(LauncherItem {
@@ -358,7 +363,11 @@ pub fn extract_pane_references(
                             command_type: "shell".to_string(),
                             shell_command: Some(format!(
                                 "{} '{}'",
-                                if cfg!(target_os = "macos") { "open" } else { "xdg-open" },
+                                if cfg!(target_os = "macos") {
+                                    "open"
+                                } else {
+                                    "xdg-open"
+                                },
                                 clean_tok.replace('\'', "'\\''")
                             )),
                             plugin_action: None,

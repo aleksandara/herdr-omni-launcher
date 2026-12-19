@@ -37,9 +37,8 @@ impl Theme {
     #[must_use]
     pub fn load() -> Self {
         let cfg = load_theme_config();
-        let needs_light_detect = cfg.auto_switch.unwrap_or(false)
-            || cfg.name.is_none()
-            || !cfg.custom.is_empty();
+        let needs_light_detect =
+            cfg.auto_switch.unwrap_or(false) || cfg.name.is_none() || !cfg.custom.is_empty();
         let is_light = needs_light_detect && detect_light_mode();
 
         let name = if cfg.auto_switch.unwrap_or(false) {
@@ -49,9 +48,11 @@ impl Theme {
                 cfg.dark_name.as_deref().unwrap_or("catppuccin")
             }
         } else {
-            cfg.name
-                .as_deref()
-                .unwrap_or(if is_light { "catppuccin-latte" } else { "catppuccin" })
+            cfg.name.as_deref().unwrap_or(if is_light {
+                "catppuccin-latte"
+            } else {
+                "catppuccin"
+            })
         };
 
         let mut theme = Self::from_name(name);

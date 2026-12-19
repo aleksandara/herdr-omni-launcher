@@ -104,8 +104,7 @@ impl MruStore {
                 .and_then(|n| n.to_str())
                 .unwrap_or("mru.json");
             let tmp_path = path.with_file_name(format!("{file_name}.tmp.{}", std::process::id()));
-            if std::fs::write(&tmp_path, json).is_ok()
-                && std::fs::rename(&tmp_path, path).is_err()
+            if std::fs::write(&tmp_path, json).is_ok() && std::fs::rename(&tmp_path, path).is_err()
             {
                 let _ = std::fs::remove_file(&tmp_path);
             }

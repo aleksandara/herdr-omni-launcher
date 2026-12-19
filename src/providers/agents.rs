@@ -67,8 +67,14 @@ pub fn parse_herdr_sessions(val: &serde_json::Value, items: &mut Vec<LauncherIte
         let Some(name) = s.get("name").and_then(|v| v.as_str()) else {
             continue;
         };
-        let running = s.get("running").and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let is_default = s.get("default").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let running = s
+            .get("running")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let is_default = s
+            .get("default")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         let state = if running { "running" } else { "stopped" };
         let badge = if is_default {
             format!("session · {state} · default")
@@ -187,7 +193,10 @@ pub fn build_tree(snap: &Snapshot) -> Vec<LauncherItem> {
             },
             icon: "▣".to_string(),
             icon_color: None,
-            search_extra: format!("workspace {} {} {}", ws.workspace_id, inferred_cwd, ws_branch),
+            search_extra: format!(
+                "workspace {} {} {}",
+                ws.workspace_id, inferred_cwd, ws_branch
+            ),
             score_boost: if ws_focused { 10 } else { 0 },
             payload: ItemPayload::Workspace {
                 workspace_id: ws.workspace_id.clone(),
@@ -358,17 +367,14 @@ fn agent_icon(pane: &PaneInfo, has_font: bool) -> String {
         let lower = kind.to_ascii_lowercase();
         if has_font {
             // Prefer exact match first, then longest substring match so "copilot" doesn't match "pi".
-            let vendor_idx = AGENT_VENDORS
-                .iter()
-                .position(|&v| lower == v)
-                .or_else(|| {
-                    AGENT_VENDORS
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, v)| lower.contains(**v))
-                        .max_by_key(|(_, v)| v.len())
-                        .map(|(i, _)| i)
-                });
+            let vendor_idx = AGENT_VENDORS.iter().position(|&v| lower == v).or_else(|| {
+                AGENT_VENDORS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| lower.contains(**v))
+                    .max_by_key(|(_, v)| v.len())
+                    .map(|(i, _)| i)
+            });
             if let Some(idx) = vendor_idx
                 && let Some(ch) = char::from_u32(0xE1A0 + idx as u32)
             {
@@ -602,7 +608,10 @@ mod tests {
             clean_agent_title("✳ Fixing bug | my-repo", "my-repo"),
             "Fixing bug"
         );
-        assert_eq!(clean_agent_title("π - Refactor auth", "app"), "Refactor auth");
+        assert_eq!(
+            clean_agent_title("π - Refactor auth", "app"),
+            "Refactor auth"
+        );
         assert_eq!(
             clean_agent_title("Fix login - GitHub Copilot", "app"),
             "Fix login"
@@ -670,7 +679,10 @@ mod tests {
             ..PaneInfo::default()
         };
         assert_ne!(agent_icon(&copilot, true), agent_icon(&pi, true));
-        assert_eq!(shorten_home_with("/Users/alex/repo", "/Users/alex"), "~/repo");
+        assert_eq!(
+            shorten_home_with("/Users/alex/repo", "/Users/alex"),
+            "~/repo"
+        );
         assert_eq!(shorten_home_with("/Users/alex", "/Users/alex"), "~");
         assert_eq!(
             shorten_home_with("/Users/alexander/repo", "/Users/alex"),

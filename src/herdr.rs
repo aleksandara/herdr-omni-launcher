@@ -242,7 +242,9 @@ impl HerdrClient {
         Self {
             socket_path,
             bin_path,
-            caller_pane_id: std::env::var("HERDR_PANE_ID").ok().filter(|s| !s.is_empty()),
+            caller_pane_id: std::env::var("HERDR_PANE_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
             caller_workspace_id: std::env::var("HERDR_WORKSPACE_ID")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -296,7 +298,11 @@ impl HerdrClient {
             .with_context(|| format!("run {} {}", self.bin_path, args.join(" ")))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow!("herdr {} failed: {}", args.join(" "), stderr.trim()));
+            return Err(anyhow!(
+                "herdr {} failed: {}",
+                args.join(" "),
+                stderr.trim()
+            ));
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         let val: Value = serde_json::from_str(stdout.trim())?;
@@ -310,7 +316,11 @@ impl HerdrClient {
             .with_context(|| format!("run {} {}", self.bin_path, args.join(" ")))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow!("herdr {} failed: {}", args.join(" "), stderr.trim()));
+            return Err(anyhow!(
+                "herdr {} failed: {}",
+                args.join(" "),
+                stderr.trim()
+            ));
         }
         Ok(())
     }
@@ -376,14 +386,7 @@ impl HerdrClient {
             "pane.read",
             json!({ "pane_id": pane_id, "source": "recent", "lines": lines, "format": "ansi" }),
             &[
-                "pane",
-                "read",
-                pane_id,
-                "--source",
-                "recent",
-                "--lines",
-                &count,
-                "--format",
+                "pane", "read", pane_id, "--source", "recent", "--lines", &count, "--format",
                 "ansi",
             ],
         )?;
@@ -408,7 +411,10 @@ impl HerdrClient {
 
     pub fn pane_send_text(&self, pane_id: &str, text: &str) -> Result<()> {
         if self
-            .socket_call("pane.send_text", json!({ "pane_id": pane_id, "text": text }))
+            .socket_call(
+                "pane.send_text",
+                json!({ "pane_id": pane_id, "text": text }),
+            )
             .is_ok()
         {
             return Ok(());
@@ -509,7 +515,15 @@ impl HerdrClient {
 
     pub fn pane_split(&self, pane_id: Option<&str>, direction: &str, cwd: &Path) -> Result<String> {
         let cwd_str = cwd.to_string_lossy();
-        let mut args = vec!["pane", "split", "--direction", direction, "--cwd", &cwd_str, "--focus"];
+        let mut args = vec![
+            "pane",
+            "split",
+            "--direction",
+            direction,
+            "--cwd",
+            &cwd_str,
+            "--focus",
+        ];
         if let Some(pid) = pane_id {
             args.push("--pane");
             args.push(pid);

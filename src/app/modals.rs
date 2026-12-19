@@ -29,7 +29,6 @@ pub(super) struct CloseConfirm {
     label: String,
 }
 
-
 #[derive(Clone, Debug)]
 pub(super) enum InputModal {
     AgentPrompt {
@@ -61,7 +60,6 @@ impl InputModal {
     }
 }
 
-
 impl App {
     pub(super) fn active_footer_prompt(&self) -> Option<String> {
         if let Some(ren) = &self.rename_state {
@@ -78,7 +76,6 @@ impl App {
         }
         None
     }
-
 
     pub(super) fn open_actions_modal(&mut self) {
         let Some(item) = self.selected_item() else {
