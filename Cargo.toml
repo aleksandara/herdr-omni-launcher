@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 description = "Extensible omni-launcher plugin for Herdr TUI"
+repository = "https://github.com/aleksandara/herdr-omni-launcher"
 readme = "README.md"
 keywords = ["herdr", "tui", "launcher", "fuzzy-finder", "ratatui"]
 categories = ["command-line-utilities"]
