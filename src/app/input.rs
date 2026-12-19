@@ -5,11 +5,16 @@ use crate::model::{
     ActionKind, FileSubMode, GitSubMode, ItemPayload, ProcessSubMode, ScopeFilter, TabId,
 };
 use crate::ui::{PreviewSelection, compute_scroll_offset, extract_preview_selection};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use std::time::Instant;
 
 impl App {
     pub(super) fn handle_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
+            return;
+        }
         self.status_message = None;
 
         if self.rename_state.is_some() {
@@ -36,7 +41,11 @@ impl App {
                 KeyCode::Up => return self.scroll_preview(-4),
                 KeyCode::Down => return self.scroll_preview(4),
                 KeyCode::Char(c @ ('1'..='9' | '0')) => {
-                    let idx = if c == '0' { 9 } else { (c as usize) - ('1' as usize) };
+                    let idx = if c == '0' {
+                        9
+                    } else {
+                        (c as usize) - ('1' as usize)
+                    };
                     let tabs = TabId::enabled_tabs(&self.ctx.config);
                     if let Some(&tab) = tabs.get(idx) {
                         self.switch_tab(tab);
@@ -87,6 +96,9 @@ impl App {
                     if self.active_tab == TabId::Search {
                         self.pending_search_at = None;
                         self.spawn_search_load();
+                    } else if self.is_live_home_search() {
+                        self.pending_search_at = None;
+                        self.spawn_home_search_load();
                     } else {
                         self.refilter();
                         self.trigger_preview();
@@ -201,9 +213,14 @@ impl App {
                 } else {
                     self.refilter();
                     self.trigger_preview();
+                    if self.is_live_home_search() {
+                        self.pending_search_at = Some(Instant::now());
+                    }
                 }
             }
-            KeyCode::Backspace if self.query.is_empty() && self.scope_filter != ScopeFilter::None => {
+            KeyCode::Backspace
+                if self.query.is_empty() && self.scope_filter != ScopeFilter::None =>
+            {
                 self.scope_filter = ScopeFilter::None;
                 self.refilter();
                 self.trigger_preview();
@@ -228,6 +245,9 @@ impl App {
                 } else {
                     self.refilter();
                     self.trigger_preview();
+                    if self.is_live_home_search() {
+                        self.pending_search_at = Some(Instant::now());
+                    }
                 }
             }
             _ => {}
@@ -292,9 +312,7 @@ impl App {
     }
 
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) {
-        if self.input_modal.is_some()
-            || self.rename_state.is_some()
-            || self.close_confirm.is_some()
+        if self.input_modal.is_some() || self.rename_state.is_some() || self.close_confirm.is_some()
         {
             return;
         }
@@ -406,7 +424,8 @@ impl App {
                     return;
                 }
                 if rect_contains(self.regions.list_area, col, row) {
-                    let idx = self.regions.list_scroll_offset + (row - self.regions.list_area.y) as usize;
+                    let idx =
+                        self.regions.list_scroll_offset + (row - self.regions.list_area.y) as usize;
                     if idx < self.visible.len() {
                         if self.selected == idx {
                             self.run_default_action();
@@ -468,6 +487,7 @@ impl App {
         if self.active_tab == tab || !tab.is_enabled(&self.ctx.config) {
             return;
         }
+        self.cancel_home_search();
         self.pending_search_at = None;
         self.active_tab = tab;
         self.actions_open = false;
@@ -491,6 +511,7 @@ impl App {
         if self.file_mode == mode || !mode.is_enabled(&self.ctx.config, &self.ctx.tools) {
             return;
         }
+        self.cancel_home_search();
         self.file_mode = mode;
         self.activate_current_tab();
     }
@@ -542,7 +563,11 @@ impl App {
             TabId::Sources => {
                 let len = self.ctx.config.custom_sources.len();
                 if len > 0 {
-                    let prev = if self.source_idx == 0 { len - 1 } else { self.source_idx - 1 };
+                    let prev = if self.source_idx == 0 {
+                        len - 1
+                    } else {
+                        self.source_idx - 1
+                    };
                     self.switch_source_idx(prev);
                 }
             }
@@ -605,7 +630,6 @@ impl App {
         self.preview_scroll = Some(next);
         self.preview_selection = None;
     }
-
 }
 
 fn clamp_to_rect(r: ratatui::layout::Rect, col: u16, row: u16) -> (u16, u16) {
@@ -617,4 +641,3 @@ fn clamp_to_rect(r: ratatui::layout::Rect, col: u16, row: u16) -> (u16, u16) {
 fn rect_contains(r: ratatui::layout::Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
 }
-

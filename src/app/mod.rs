@@ -26,8 +26,10 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::sync::Arc;
+use std::process::Child;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,7 +52,6 @@ struct LoadResult {
     is_live_refresh: bool,
     search_gen: Option<u64>,
 }
-
 
 struct PreviewResult {
     generation: u64,
@@ -83,6 +84,8 @@ pub struct App {
     loading_key: Option<CacheKey>,
     pending_search_at: Option<Instant>,
     search_gen: u64,
+    home_search_gen: Arc<AtomicU64>,
+    active_home_child: Arc<Mutex<Option<(u64, Child)>>>,
     load_tx: Sender<LoadResult>,
     load_rx: Receiver<LoadResult>,
 
@@ -112,7 +115,6 @@ pub struct App {
     should_quit: bool,
     pending_terminal_cmd: Option<String>,
 }
-
 
 impl App {
     #[must_use]
@@ -161,6 +163,8 @@ impl App {
             loading_key: None,
             pending_search_at: None,
             search_gen: 0,
+            home_search_gen: Arc::new(AtomicU64::new(0)),
+            active_home_child: Arc::new(Mutex::new(None)),
             load_tx,
             load_rx,
             show_preview,
@@ -197,7 +201,12 @@ impl App {
             fn drop(&mut self) {
                 let _ = disable_raw_mode();
                 let mut out = io::stdout();
-                let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture);
+                let _ = execute!(
+                    out,
+                    LeaveAlternateScreen,
+                    DisableMouseCapture,
+                    crossterm::cursor::Show
+                );
             }
         }
 
@@ -224,10 +233,7 @@ impl App {
         res
     }
 
-    fn event_loop(
-        &mut self,
-        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    ) -> Result<()> {
+    fn event_loop(&mut self, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
         while !self.should_quit {
             self.drain_background();
             self.maybe_live_refresh();
@@ -314,14 +320,18 @@ impl App {
 
     fn drain_background(&mut self) {
         while let Ok(res) = self.load_rx.try_recv() {
-            if res.key == CacheKey::Search && res.search_gen != Some(self.search_gen) {
+            if let Some(search_gen) = res.search_gen
+                && search_gen != self.search_gen
+            {
                 continue;
             }
             let is_current = res.key == self.current_cache_key();
             if self.loading_key == Some(res.key) {
                 self.loading_key = None;
             }
-            self.cache.insert(res.key, Arc::clone(&res.items));
+            if res.search_gen.is_none() {
+                self.cache.insert(res.key, Arc::clone(&res.items));
+            }
             if is_current {
                 let prev_id = res
                     .is_live_refresh
@@ -371,9 +381,27 @@ impl App {
         }
     }
 
+    fn is_live_home_search(&self) -> bool {
+        self.active_tab == TabId::Files && self.file_mode == FileSubMode::Home
+    }
+
+    pub(super) fn cancel_home_search(&mut self) {
+        self.home_search_gen.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut guard) = self.active_home_child.lock()
+            && let Some((_, mut child)) = guard.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     fn activate_current_tab(&mut self) {
         if self.active_tab == TabId::Search {
             self.spawn_search_load();
+            return;
+        }
+        if self.is_live_home_search() && self.query.trim().len() >= 2 {
+            self.spawn_home_search_load();
             return;
         }
         let key = self.current_cache_key();
@@ -489,7 +517,9 @@ impl App {
     }
 
     fn maybe_fire_debounced_search(&mut self) {
-        if self.active_tab != TabId::Search {
+        let is_search = self.active_tab == TabId::Search;
+        let is_home = self.is_live_home_search();
+        if !is_search && !is_home {
             self.pending_search_at = None;
             return;
         }
@@ -497,10 +527,55 @@ impl App {
             && at.elapsed() >= Duration::from_millis(80)
         {
             self.pending_search_at = None;
-            self.spawn_search_load();
+            if is_search {
+                self.spawn_search_load();
+            } else {
+                self.spawn_home_search_load();
+            }
         }
     }
 
+    fn spawn_home_search_load(&mut self) {
+        self.cancel_home_search();
+        self.search_gen = self.search_gen.wrapping_add(1);
+        let generation = self.search_gen;
+        let home_gen = self.home_search_gen.load(Ordering::Relaxed);
+        let trimmed = self.query.trim();
+        if trimmed.len() < 2 {
+            let key = CacheKey::Files(FileSubMode::Home);
+            if let Some(cached) = self.cache.get(&key) {
+                self.items = Arc::clone(cached);
+                self.loading_key = None;
+                self.refilter();
+                self.trigger_preview();
+            } else {
+                self.activate_current_tab();
+            }
+            return;
+        }
+        let key = CacheKey::Files(FileSubMode::Home);
+        self.loading_key = Some(key);
+        let ctx = self.ctx.clone();
+        let query = self.query.clone();
+        let tx = self.load_tx.clone();
+        let cancel_atom = Arc::clone(&self.home_search_gen);
+        let active_child = Arc::clone(&self.active_home_child);
+        std::thread::spawn(move || {
+            let items = Arc::new(providers::files::load_home_query(
+                &ctx,
+                &query,
+                &cancel_atom,
+                home_gen,
+                &active_child,
+            ));
+            let _ = tx.send(LoadResult {
+                key,
+                items,
+                is_live_refresh: false,
+                search_gen: Some(generation),
+            });
+        });
+    }
 
     fn spawn_search_load(&mut self) {
         self.search_gen = self.search_gen.wrapping_add(1);
@@ -554,7 +629,10 @@ impl App {
             if let Some(rest) = trimmed.strip_prefix('%') {
                 (rest.trim(), None)
             } else {
-                (crate::providers::search::parse_search_query(&self.query).0, None)
+                (
+                    crate::providers::search::parse_search_query(&self.query).0,
+                    None,
+                )
             }
         } else {
             (self.query.as_str(), None)
@@ -681,6 +759,8 @@ impl App {
         if !self.show_preview {
             return;
         }
+        self.preview_gen = self.preview_gen.wrapping_add(1);
+        let generation = self.preview_gen;
         self.preview_scroll = None;
         self.preview_selection = None;
         let Some(item) = self.selected_item().cloned() else {
@@ -692,8 +772,6 @@ impl App {
             self.preview = cached.clone();
             return;
         }
-        self.preview_gen = self.preview_gen.wrapping_add(1);
-        let generation = self.preview_gen;
         let cache_key = cacheable.then(|| item.id.clone());
         let ctx = self.ctx.clone();
         let tx = self.preview_tx.clone();
@@ -708,6 +786,7 @@ impl App {
     }
 
     pub(super) fn pivot_cwd(&mut self, dir: &std::path::Path) {
+        self.cancel_home_search();
         self.ctx.cwd = dir.to_path_buf();
         self.ctx.git_root = crate::model::find_git_root(dir);
         self.cache.clear();
@@ -729,7 +808,6 @@ impl App {
             .get(self.selected)
             .and_then(|r| self.items.get(r.item_idx))
     }
-
 }
 
 #[must_use]
@@ -757,3 +835,8 @@ pub fn looks_like_git_diff_expr(query: &str) -> bool {
         || q.split_whitespace().count() >= 2
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        self.cancel_home_search();
+    }
+}
