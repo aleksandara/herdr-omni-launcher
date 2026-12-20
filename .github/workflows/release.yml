@@ -347,7 +347,7 @@ jobs:
           git checkout -B "$branch"
           mkdir -p Formula
           cp ../formula/herdr-omni-launcher.rb Formula/herdr-omni-launcher.rb
-          if git diff --quiet Formula/herdr-omni-launcher.rb; then
+          if [ -z "$(git status --porcelain Formula/herdr-omni-launcher.rb)" ]; then
             echo "Formula already up to date for ${VERSION}."
             exit 0
           fi
