@@ -600,6 +600,31 @@ fn shell_escape_and_expand_home_handle_edge_cases() {
         expand_home_var("echo $HOME $HOMEBREW_PREFIX ${HOME}/bin", "/Users/alex"),
         "echo /Users/alex $HOMEBREW_PREFIX /Users/alex/bin"
     );
+    // Unquoted with spaces and single quotes must be shell-escaped.
+    assert_eq!(
+        expand_home_var("cd $HOME/proj", "/Users/al's dir"),
+        "cd '/Users/al'\\''s dir'/proj"
+    );
+    // Inside single quotes, $HOME and ${HOME} must remain literal.
+    assert_eq!(
+        expand_home_var("echo '$HOME' '${HOME}'", "/Users/al's dir"),
+        "echo '$HOME' '${HOME}'"
+    );
+    // Inside double quotes, escape double-quote metacharacters without single-quoting.
+    assert_eq!(
+        expand_home_var("echo \"$HOME/bin\" \"${HOME}\"", "/Users/a\"b $(id) `x` \\"),
+        "echo \"/Users/a\\\"b \\$(id) \\`x\\` \\\\/bin\" \"/Users/a\\\"b \\$(id) \\`x\\` \\\\\""
+    );
+    // $HOME_DIR must not expand.
+    assert_eq!(
+        expand_home_var("echo $HOME_DIR $HOME", "/Users/alex"),
+        "echo $HOME_DIR /Users/alex"
+    );
+    // Backslash-escaped \$HOME must stay literal both unquoted and in double quotes.
+    assert_eq!(
+        expand_home_var(r#"echo \$HOME "\$HOME" '${HOME}'"#, "/Users/alex"),
+        r#"echo \$HOME "\$HOME" '${HOME}'"#
+    );
 }
 
 #[test]

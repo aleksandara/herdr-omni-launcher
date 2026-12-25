@@ -250,29 +250,113 @@ pub(super) fn expand_env_vars(s: &str) -> String {
 }
 
 pub(super) fn expand_home_var(s: &str, home: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum QuoteState {
+        None,
+        Single,
+        Double,
+    }
+
     let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
+    let mut quote = QuoteState::None;
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            if s[i..].starts_with("${HOME}") {
-                out.push_str(home);
-                i += 7;
-                continue;
-            }
-            if s[i..].starts_with("$HOME") {
-                let next = bytes.get(i + 5).copied();
-                let is_ident = next.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
-                if !is_ident {
-                    out.push_str(home);
-                    i += 5;
-                    continue;
+
+    while i < s.len() {
+        let rest = &s[i..];
+        let ch = rest.chars().next().unwrap_or_default();
+
+        match quote {
+            QuoteState::Single => {
+                out.push(ch);
+                i += ch.len_utf8();
+                if ch == '\'' {
+                    quote = QuoteState::None;
                 }
             }
+            QuoteState::Double => {
+                if ch == '\\' {
+                    out.push(ch);
+                    i += 1;
+                    if let Some(next) = s[i..].chars().next() {
+                        out.push(next);
+                        i += next.len_utf8();
+                    }
+                    continue;
+                }
+                if ch == '"' {
+                    out.push(ch);
+                    i += 1;
+                    quote = QuoteState::None;
+                    continue;
+                }
+                if ch == '$'
+                    && let Some(consumed) = match_home_var(rest)
+                {
+                    out.push_str(&escape_double_quoted(home));
+                    i += consumed;
+                    continue;
+                }
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+            QuoteState::None => {
+                if ch == '\\' {
+                    out.push(ch);
+                    i += 1;
+                    if let Some(next) = s[i..].chars().next() {
+                        out.push(next);
+                        i += next.len_utf8();
+                    }
+                    continue;
+                }
+                if ch == '\'' {
+                    out.push(ch);
+                    i += 1;
+                    quote = QuoteState::Single;
+                    continue;
+                }
+                if ch == '"' {
+                    out.push(ch);
+                    i += 1;
+                    quote = QuoteState::Double;
+                    continue;
+                }
+                if ch == '$'
+                    && let Some(consumed) = match_home_var(rest)
+                {
+                    out.push_str(&shell_escape(home));
+                    i += consumed;
+                    continue;
+                }
+                out.push(ch);
+                i += ch.len_utf8();
+            }
         }
-        let ch = s[i..].chars().next().unwrap_or_default();
+    }
+    out
+}
+
+fn match_home_var(s: &str) -> Option<usize> {
+    if s.starts_with("${HOME}") {
+        return Some(7);
+    }
+    if s.starts_with("$HOME") {
+        let next = s.as_bytes().get(5).copied();
+        let is_ident = next.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !is_ident {
+            return Some(5);
+        }
+    }
+    None
+}
+
+fn escape_double_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '"' | '$' | '`') {
+            out.push('\\');
+        }
         out.push(ch);
-        i += ch.len_utf8();
     }
     out
 }
