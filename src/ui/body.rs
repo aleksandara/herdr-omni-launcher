@@ -231,34 +231,16 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, region
         .border_style(Style::default().fg(t.border))
         .style(Style::default().bg(t.panel_bg));
 
-    let inner_width = area.width.saturating_sub(2).max(1) as usize;
+    let inner_width = area.width.saturating_sub(2).max(1);
     let inner_height = area.height.saturating_sub(2) as usize;
-    let mut visual_rows: usize = 0;
-    let mut highlight_visual_row: Option<usize> = None;
-    for (idx, line) in state.preview.lines.iter().enumerate() {
-        if state.preview.highlight_line == Some(idx) {
-            highlight_visual_row = Some(visual_rows);
-        }
-        let w = line.width();
-        visual_rows += if w == 0 { 1 } else { w.div_ceil(inner_width) };
-    }
-    let max_scroll = visual_rows
-        .saturating_sub(inner_height)
-        .min(u16::MAX as usize) as u16;
-    let scroll_y = match state.preview_scroll {
-        Some(s) => s.min(max_scroll),
-        None if state.preview.tail_to_bottom && inner_height > 0 => max_scroll,
-        None => {
-            if let Some(hl_row) = highlight_visual_row
-                && inner_height > 0
-            {
-                let centered = hl_row.saturating_sub(inner_height / 2);
-                centered.min(max_scroll as usize) as u16
-            } else {
-                0
-            }
-        }
-    };
+    let (scroll_y, max_scroll) = compute_preview_scroll(
+        &state.preview.lines,
+        inner_width,
+        inner_height,
+        state.preview.highlight_line,
+        state.preview.tail_to_bottom,
+        state.preview_scroll,
+    );
     regions.preview_scroll = scroll_y;
     regions.preview_max_scroll = max_scroll;
 
@@ -338,6 +320,131 @@ fn render_preview(frame: &mut Frame<'_>, area: Rect, state: &UiState<'_>, region
             }
         }
     }
+}
+
+fn char_display_width(ch: char) -> usize {
+    if ch.is_ascii() && !ch.is_ascii_control() {
+        return 1;
+    }
+    let mut buf = [0_u8; 4];
+    Span::raw(&*ch.encode_utf8(&mut buf)).width()
+}
+
+/// Count visual rows produced by `ratatui::widgets::Wrap { trim: false }` for a single line.
+fn wrapped_line_rows(line: &Line<'_>, max_width: usize) -> usize {
+    if max_width == 0 {
+        return 1;
+    }
+    let mut rows = 1_usize;
+    let mut col = 0_usize;
+    let mut pending_ws = 0_usize;
+    let mut word_w = 0_usize;
+    let mut word_chars: Vec<usize> = Vec::new();
+    let mut saw_any = false;
+
+    let flush_word = |rows: &mut usize,
+                      col: &mut usize,
+                      pending_ws: &mut usize,
+                      word_w: &mut usize,
+                      word_chars: &mut Vec<usize>| {
+        if *word_w == 0 {
+            return;
+        }
+        if *col + *pending_ws + *word_w <= max_width {
+            *col += *pending_ws + *word_w;
+        } else {
+            if *col > 0 {
+                *rows += 1;
+                *col = 0;
+            }
+            if *word_w <= max_width {
+                *col = *word_w;
+            } else {
+                for &cw in word_chars.iter() {
+                    if cw == 0 {
+                        continue;
+                    }
+                    if *col > 0 && *col + cw > max_width {
+                        *rows += 1;
+                        *col = cw.min(max_width);
+                    } else {
+                        *col += cw;
+                    }
+                }
+            }
+        }
+        *pending_ws = 0;
+        *word_w = 0;
+        word_chars.clear();
+    };
+
+    for span in &line.spans {
+        for ch in span.content.chars() {
+            saw_any = true;
+            let cw = char_display_width(ch);
+            if ch.is_whitespace() {
+                flush_word(&mut rows, &mut col, &mut pending_ws, &mut word_w, &mut word_chars);
+                if col == 0 {
+                    // Preserve leading whitespace when `trim: false`.
+                    if col + cw > max_width {
+                        rows += 1;
+                        col = cw.min(max_width);
+                    } else {
+                        col += cw;
+                    }
+                } else {
+                    pending_ws += cw;
+                    if col + pending_ws > max_width {
+                        rows += 1;
+                        col = 0;
+                        pending_ws = 0;
+                    }
+                }
+            } else {
+                word_w += cw;
+                word_chars.push(cw);
+            }
+        }
+    }
+    flush_word(&mut rows, &mut col, &mut pending_ws, &mut word_w, &mut word_chars);
+    if saw_any { rows } else { 1 }
+}
+
+fn compute_preview_scroll(
+    lines: &[Line<'static>],
+    inner_width: u16,
+    inner_height: usize,
+    highlight_line: Option<usize>,
+    tail_to_bottom: bool,
+    explicit_scroll: Option<u16>,
+) -> (u16, u16) {
+    let width = inner_width.max(1) as usize;
+    let mut visual_rows: usize = 0;
+    let mut highlight_visual_row: Option<usize> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if highlight_line == Some(idx) {
+            highlight_visual_row = Some(visual_rows);
+        }
+        visual_rows += wrapped_line_rows(line, width);
+    }
+    let max_scroll = visual_rows
+        .saturating_sub(inner_height)
+        .min(u16::MAX as usize) as u16;
+    let scroll_y = match explicit_scroll {
+        Some(s) => s.min(max_scroll),
+        None if tail_to_bottom && inner_height > 0 => max_scroll,
+        None => {
+            if let Some(hl_row) = highlight_visual_row
+                && inner_height > 0
+            {
+                let centered = hl_row.saturating_sub(inner_height / 2);
+                centered.min(max_scroll as usize) as u16
+            } else {
+                0
+            }
+        }
+    };
+    (scroll_y, max_scroll)
 }
 
 /// Extract selected text from the rendered preview cell grid.
@@ -487,5 +594,34 @@ mod tests {
             active: false,
         };
         assert_eq!(extract_preview_selection(&rows, inner, click), "");
+    }
+
+    #[test]
+    fn compute_preview_scroll_matches_word_wrapping() {
+        // Width 10, "abcd efghijklmno" has len 16:
+        // char-width div_ceil(16, 10) gives 2 rows, whereas word wrap puts:
+        // row 1: "abcd " (5), row 2: "efghijklmn" (10), row 3: "o" (1) => 3 rows.
+        let lines = vec![
+            Line::from("abcd efghijklmno"),
+            Line::from("abcd efghijklmno"),
+            Line::from("TARGET"),
+            Line::from("tail"),
+        ];
+        // Under word wrap: line 0 = 3 rows, line 1 = 3 rows, line 2 = 1 row, line 3 = 1 row => 8 rows total.
+        // Under ceil(w/10): 2 + 2 + 1 + 1 = 6 rows total.
+        let (scroll_hl, max_scroll) = compute_preview_scroll(&lines, 10, 4, Some(2), false, None);
+        assert_eq!(max_scroll, 4); // 8 - 4
+        // highlight_visual_row = 6, centered = 6 - 2 = 4.
+        assert_eq!(scroll_hl, 4);
+
+        // tail_to_bottom uses exact word-wrap max_scroll.
+        let (scroll_tail, max_scroll_tail) =
+            compute_preview_scroll(&lines, 10, 4, None, true, None);
+        assert_eq!(max_scroll_tail, 4);
+        assert_eq!(scroll_tail, 4);
+
+        // Explicit scroll is clamped to word-wrap max_scroll.
+        let (scroll_clamped, _) = compute_preview_scroll(&lines, 10, 4, None, false, Some(99));
+        assert_eq!(scroll_clamped, 4);
     }
 }

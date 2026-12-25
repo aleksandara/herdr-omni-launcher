@@ -120,10 +120,8 @@ pub fn expand_source_template(template: &str, raw_line: &str, fields: &[String])
         let after = &rest[open + 1..];
         if let Some(close) = after.find('}') {
             let key = &after[..close];
-            if key == "line" {
+            if key == "line" || key == "raw" {
                 out.push_str(&shell_escape_arg(raw_line));
-            } else if key == "raw" {
-                out.push_str(raw_line);
             } else if let Ok(idx) = key.parse::<usize>() {
                 let val = fields.get(idx).map_or("", String::as_str);
                 out.push_str(&shell_escape_arg(val));
@@ -175,5 +173,27 @@ mod tests {
         } else {
             panic!("expected CustomSourceItem");
         }
+    }
+
+    #[test]
+    fn escapes_raw_placeholder_against_shell_injection() {
+        let fields = vec!["a".to_string()];
+        assert_eq!(
+            expand_source_template("echo {raw}", "$(id)", &fields),
+            "echo '$(id)'"
+        );
+        assert_eq!(
+            expand_source_template("echo {raw}", "foo; rm -rf /", &fields),
+            "echo 'foo; rm -rf /'"
+        );
+        assert_eq!(
+            expand_source_template("echo {raw}", "it's $(whoami)", &fields),
+            "echo 'it'\\''s $(whoami)'"
+        );
+        // Safe plain tokens remain unquoted, matching `{line}` and `{0}`.
+        assert_eq!(
+            expand_source_template("echo {raw}", "pod-1/status:ok", &fields),
+            "echo pod-1/status:ok"
+        );
     }
 }
