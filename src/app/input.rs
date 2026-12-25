@@ -40,7 +40,7 @@ impl App {
             match key.code {
                 KeyCode::Up => return self.scroll_preview(-4),
                 KeyCode::Down => return self.scroll_preview(4),
-                KeyCode::Char(c @ ('1'..='9' | '0')) => {
+                KeyCode::Char(c @ '0'..='9') => {
                     let idx = if c == '0' {
                         9
                     } else {
