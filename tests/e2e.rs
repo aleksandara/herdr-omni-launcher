@@ -1,5 +1,10 @@
 //! End-to-end integration tests for `herdr-omni-launcher`.
 
+#[allow(dead_code)]
+#[path = "../src/herdr.rs"]
+mod herdr;
+
+use herdr::HerdrClient;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -32,7 +37,7 @@ fn mock_herdr_socket_serves_snapshot_and_ansi_read() {
 
     let listener = UnixListener::bind(&sock_path).unwrap();
     let server = thread::spawn(move || {
-        for stream in listener.incoming().take(2).flatten() {
+        for stream in listener.incoming().take(3).flatten() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
             if reader.read_line(&mut line).is_ok() {
@@ -60,11 +65,22 @@ fn mock_herdr_socket_serves_snapshot_and_ansi_read() {
                             }
                         }
                     }),
-                    "pane.read" => serde_json::json!({
+                    "pane.read" => {
+                        let params = req.get("params").expect("pane.read params");
+                        assert_eq!(params.get("pane_id").and_then(|v| v.as_str()), Some("w1:p1"));
+                        assert_eq!(params.get("source").and_then(|v| v.as_str()), Some("recent"));
+                        assert_eq!(params.get("lines").and_then(serde_json::Value::as_u64), Some(20));
+                        assert_eq!(params.get("format").and_then(|v| v.as_str()), Some("ansi"));
+                        serde_json::json!({
+                            "id": "omni",
+                            "result": {
+                                "read": { "text": "\x1b[32mok\x1b[0m\n" }
+                            }
+                        })
+                    }
+                    "pane.send_text" => serde_json::json!({
                         "id": "omni",
-                        "result": {
-                            "read": { "text": "\x1b[32mok\x1b[0m\n" }
-                        }
+                        "error": { "message": "pane missing" }
                     }),
                     _ => serde_json::json!({ "id": "omni", "error": "unknown" }),
                 };
@@ -76,26 +92,34 @@ fn mock_herdr_socket_serves_snapshot_and_ansi_read() {
         }
     });
 
-    // Exercise the mock socket directly to verify the JSON-RPC contract
-    let mut client = std::os::unix::net::UnixStream::connect(&sock_path).unwrap();
-    client
-        .write_all(br#"{"id":"omni","method":"session.snapshot","params":{}}"#)
-        .unwrap();
-    client.write_all(b"\n").unwrap();
-    let mut buf = String::new();
-    BufReader::new(client).read_line(&mut buf).unwrap();
-    assert!(buf.contains("Running e2e"));
+    // Exercise the real HerdrClient against the mock socket.
+    let client = HerdrClient::with_socket_path(sock_path, "/nonexistent/herdr");
 
-    let mut client2 = std::os::unix::net::UnixStream::connect(&sock_path).unwrap();
-    client2
-        .write_all(br#"{"id":"omni","method":"pane.read","params":{"pane_id":"w1:p1","source":"recent","lines":20,"format":"ansi"}}"#)
-        .unwrap();
-    client2.write_all(b"\n").unwrap();
-    let mut buf2 = String::new();
-    BufReader::new(client2).read_line(&mut buf2).unwrap();
-    assert!(buf2.contains("\\u001b[32mok"));
+    let snap = client
+        .session_snapshot()
+        .expect("HerdrClient::session_snapshot should parse mock socket response");
+    assert_eq!(snap.focused_workspace_id.as_deref(), Some("w1"));
+    assert_eq!(snap.focused_tab_id.as_deref(), Some("w1:t1"));
+    assert_eq!(snap.focused_pane_id.as_deref(), Some("w1:p1"));
+    assert_eq!(snap.workspaces.len(), 1);
+    assert_eq!(snap.workspaces[0].display_name(), "e2e");
+    assert_eq!(snap.tabs.len(), 1);
+    assert_eq!(snap.tabs[0].display_name(), "1 · main");
+    assert_eq!(snap.agents.len(), 1);
+    assert_eq!(snap.agents[0].display_title(), "Running e2e");
+    assert!(snap.agents[0].is_agent());
 
-    let _ = server.join();
+    let ansi = client
+        .pane_read("w1:p1", 20)
+        .expect("HerdrClient::pane_read should extract ANSI text");
+    assert_eq!(ansi, "\x1b[32mok\x1b[0m\n");
+
+    let err = client
+        .pane_send_text("w1:p1", "hi")
+        .expect_err("HerdrClient::pane_send_text should propagate socket error");
+    assert!(err.to_string().contains("pane missing"));
+
+    server.join().expect("mock server thread should not panic");
     let _ = fs::remove_dir_all(&tmp);
 }
 
