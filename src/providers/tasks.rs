@@ -81,6 +81,10 @@ fn load_package_json_tasks(root: &Path, items: &mut Vec<LauncherItem>) {
     parse_package_json_scripts(&raw, runner, items);
 }
 
+fn is_safe_task_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-')
+}
+
 pub fn parse_package_json_scripts(raw: &str, runner: &str, items: &mut Vec<LauncherItem>) {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
         return;
@@ -89,6 +93,9 @@ pub fn parse_package_json_scripts(raw: &str, runner: &str, items: &mut Vec<Launc
         return;
     };
     for (name, script_val) in scripts {
+        if !is_safe_task_name(name) {
+            continue;
+        }
         let Some(script) = script_val.as_str() else {
             continue;
         };
@@ -127,7 +134,7 @@ pub fn parse_makefile_targets(raw: &str, items: &mut Vec<LauncherItem>) {
             && !lhs.contains('$')
         {
             let target = lhs.trim();
-            if !target.is_empty() && !target.contains(' ') && !target.starts_with('%') {
+            if is_safe_task_name(target) && !target.contains(' ') && !target.starts_with('%') {
                 let mut body_lines = Vec::new();
                 let mut j = i + 1;
                 while j < lines.len() && lines[j].starts_with('\t') {
@@ -193,7 +200,7 @@ pub fn parse_justfile_recipes(raw: &str, items: &mut Vec<LauncherItem>) {
                 .split_whitespace()
                 .next()
                 .unwrap_or("");
-            if !recipe.is_empty()
+            if is_safe_task_name(recipe)
                 && !recipe.starts_with('_')
                 && recipe
                     .bytes()
@@ -254,7 +261,7 @@ pub fn parse_cargo_tasks(raw: &str, items: &mut Vec<LauncherItem>) {
     {
         for bin in bins {
             if let Some(name) = bin.get("name").and_then(toml::Value::as_str)
-                && !name.is_empty()
+                && is_safe_task_name(name)
             {
                 let cmd = format!("cargo run --bin {}", shell_escape(name));
                 items.push(make_task_item(
@@ -311,7 +318,7 @@ pub fn parse_mise_toml_tasks(raw: &str, seen: &mut HashSet<String>, items: &mut 
         return;
     };
     for (name, val) in tasks {
-        if name.starts_with('_') || !seen.insert(name.clone()) {
+        if !is_safe_task_name(name) || name.starts_with('_') || !seen.insert(name.clone()) {
             continue;
         }
         let escaped = shell_escape(name);
@@ -392,7 +399,7 @@ fn load_mise_file_tasks(
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name.starts_with('_') {
+        if name.starts_with('.') || name.starts_with('_') || name.starts_with('-') {
             continue;
         }
         let path = entry.path();
@@ -408,7 +415,7 @@ fn load_mise_file_tasks(
             .filter_map(|c| c.as_os_str().to_str())
             .collect::<Vec<_>>()
             .join(":");
-        if task_name.is_empty() || !seen.insert(task_name.clone()) {
+        if !is_safe_task_name(&task_name) || !seen.insert(task_name.clone()) {
             continue;
         }
         let raw = std::fs::read_to_string(&path).unwrap_or_default();
@@ -580,5 +587,64 @@ hide = true
             panic!("expected command payload");
         };
         assert_eq!(shell_command.as_deref(), Some("npm run 'build; id'"));
+    }
+
+    #[test]
+    fn rejects_leading_dash_task_names_across_parsers() {
+        let mut pkg_items = Vec::new();
+        parse_package_json_scripts(
+            r#"{"scripts":{"--exec=sh":"echo bad","-f":"echo bad","ok":"echo ok"}}"#,
+            "npm run",
+            &mut pkg_items,
+        );
+        assert_eq!(pkg_items.len(), 1);
+        assert_eq!(pkg_items[0].title, "npm: ok");
+
+        let mut make_items = Vec::new();
+        parse_makefile_targets(
+            "-f:\n\techo bad\n--eval=x:\n\techo bad\nbuild:\n\techo ok\n",
+            &mut make_items,
+        );
+        assert_eq!(make_items.len(), 1);
+        assert_eq!(make_items[0].title, "make: build");
+
+        let mut just_items = Vec::new();
+        parse_justfile_recipes(
+            "-f:\n    echo bad\n--exec:\n    echo bad\nlint:\n    echo ok\n",
+            &mut just_items,
+        );
+        assert_eq!(just_items.len(), 1);
+        assert_eq!(just_items[0].title, "just: lint");
+
+        let mut cargo_items = Vec::new();
+        parse_cargo_tasks(
+            "[package]\nname = \"demo\"\n[[bin]]\nname = \"--help\"\n[[bin]]\nname = \"-q\"\n[[bin]]\nname = \"app\"\n",
+            &mut cargo_items,
+        );
+        assert!(cargo_items.iter().any(|i| i.title == "cargo: run app"));
+        assert!(!cargo_items.iter().any(|i| i.title.contains("--help")));
+        assert!(!cargo_items.iter().any(|i| i.title.contains("-q")));
+
+        let mut seen = HashSet::new();
+        let mut mise_items = Vec::new();
+        parse_mise_toml_tasks(
+            "[tasks]\n\"--exec\" = \"echo bad\"\n\"-x\" = \"echo bad\"\nok = \"echo ok\"\n",
+            &mut seen,
+            &mut mise_items,
+        );
+        assert_eq!(mise_items.len(), 1);
+        assert_eq!(mise_items[0].title, "mise: ok");
+
+        let tmp = std::env::temp_dir().join(format!("herdr-mise-dash-test-{}", std::process::id()));
+        let task_dir = tmp.join("mise-tasks");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&task_dir).unwrap();
+        std::fs::write(task_dir.join("-bad"), "echo bad\n").unwrap();
+        std::fs::write(task_dir.join("good"), "echo ok\n").unwrap();
+        let mut file_items = Vec::new();
+        load_mise_tasks(&tmp, &mut file_items);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(file_items.len(), 1);
+        assert_eq!(file_items[0].title, "mise: good");
     }
 }
