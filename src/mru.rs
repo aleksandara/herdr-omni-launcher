@@ -18,6 +18,8 @@ pub struct MruStore {
     entries: HashMap<String, MruEntry>,
     #[serde(skip)]
     path: Option<PathBuf>,
+    #[serde(skip)]
+    read_only: bool,
 }
 
 impl MruStore {
@@ -31,12 +33,42 @@ impl MruStore {
 
     #[must_use]
     pub fn load_from(path: &Path) -> Self {
-        let mut store = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default();
-        store.path = Some(path.to_path_buf());
-        store
+        match std::fs::read_to_string(path) {
+            Ok(raw) => match serde_json::from_str::<Self>(&raw) {
+                Ok(mut store) => {
+                    store.path = Some(path.to_path_buf());
+                    store.read_only = false;
+                    store
+                }
+                Err(err) => {
+                    eprintln!(
+                        "herdr-omni-launcher: failed to parse {}: {err}; preserving file without overwriting",
+                        path.display()
+                    );
+                    Self {
+                        entries: HashMap::new(),
+                        path: Some(path.to_path_buf()),
+                        read_only: true,
+                    }
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self {
+                entries: HashMap::new(),
+                path: Some(path.to_path_buf()),
+                read_only: false,
+            },
+            Err(err) => {
+                eprintln!(
+                    "herdr-omni-launcher: failed to read {}: {err}; preserving file without overwriting",
+                    path.display()
+                );
+                Self {
+                    entries: HashMap::new(),
+                    path: Some(path.to_path_buf()),
+                    read_only: true,
+                }
+            }
+        }
     }
 
     pub fn record(&mut self, id: &str) {
@@ -92,6 +124,9 @@ impl MruStore {
     }
 
     fn save(&self) {
+        if self.read_only {
+            return;
+        }
         let Some(path) = &self.path else {
             return;
         };
@@ -155,6 +190,39 @@ mod tests {
         store.record_at("cmd:cheatsheet", 12345);
         let reloaded = MruStore::load_from(&tmp);
         assert!(reloaded.boost_at("cmd:cheatsheet", 12350) > 100);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn corrupted_mru_file_is_preserved_on_record() {
+        let tmp = std::env::temp_dir().join(format!(
+            "herdr-omni-mru-corrupt-test-{}.json",
+            std::process::id()
+        ));
+        let corrupt = b"{ not valid json !!!";
+        std::fs::write(&tmp, corrupt).unwrap();
+
+        let mut store = MruStore::load_from(&tmp);
+        store.record_at("cmd:after-corrupt", 12345);
+
+        assert_eq!(std::fs::read(&tmp).unwrap(), corrupt);
+        assert!(store.boost_at("cmd:after-corrupt", 12350) > 100);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn unreadable_non_missing_mru_file_is_preserved_on_record() {
+        let tmp = std::env::temp_dir().join(format!(
+            "herdr-omni-mru-invalid-utf8-test-{}.json",
+            std::process::id()
+        ));
+        let invalid_utf8: &[u8] = &[0xff, 0xfe, 0x00, 0x01];
+        std::fs::write(&tmp, invalid_utf8).unwrap();
+
+        let mut store = MruStore::load_from(&tmp);
+        store.record_at("cmd:after-invalid-utf8", 12345);
+
+        assert_eq!(std::fs::read(&tmp).unwrap(), invalid_utf8);
         let _ = std::fs::remove_file(&tmp);
     }
 }
