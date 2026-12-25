@@ -27,7 +27,7 @@ use ratatui::backend::CrosstermBackend;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::process::Child;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -47,10 +47,19 @@ enum CacheKey {
 }
 
 struct LoadResult {
+    epoch: u64,
     key: CacheKey,
     items: Arc<Vec<LauncherItem>>,
     is_live_refresh: bool,
     search_gen: Option<u64>,
+}
+
+struct LiveRefreshGuard(Arc<AtomicBool>);
+
+impl Drop for LiveRefreshGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 struct PreviewResult {
@@ -82,6 +91,8 @@ pub struct App {
 
     cache: HashMap<CacheKey, Arc<Vec<LauncherItem>>>,
     loading_key: Option<CacheKey>,
+    load_epoch: u64,
+    live_refresh_in_flight: Arc<AtomicBool>,
     pending_search_at: Option<Instant>,
     search_gen: u64,
     home_search_gen: Arc<AtomicU64>,
@@ -161,6 +172,8 @@ impl App {
             marked_ids: HashSet::new(),
             cache: HashMap::new(),
             loading_key: None,
+            load_epoch: 0,
+            live_refresh_in_flight: Arc::new(AtomicBool::new(false)),
             pending_search_at: None,
             search_gen: 0,
             home_search_gen: Arc::new(AtomicU64::new(0)),
@@ -320,6 +333,9 @@ impl App {
 
     fn drain_background(&mut self) {
         while let Ok(res) = self.load_rx.try_recv() {
+            if res.epoch != self.load_epoch {
+                continue;
+            }
             if let Some(search_gen) = res.search_gen
                 && search_gen != self.search_gen
             {
@@ -427,6 +443,7 @@ impl App {
         let process_mode = self.process_mode;
         let source_idx = self.source_idx;
         let query = self.query.clone();
+        let epoch = self.load_epoch;
         let tx = self.load_tx.clone();
 
         std::thread::spawn(move || {
@@ -439,6 +456,7 @@ impl App {
                 });
                 let mut fast_items = providers::load_all_fast(&ctx);
                 let _ = tx.send(LoadResult {
+                    epoch,
                     key,
                     items: Arc::new(fast_items.clone()),
                     is_live_refresh: false,
@@ -450,6 +468,7 @@ impl App {
                 {
                     fast_items.extend(ports);
                     let _ = tx.send(LoadResult {
+                        epoch,
                         key,
                         items: Arc::new(fast_items),
                         is_live_refresh: true,
@@ -468,6 +487,7 @@ impl App {
                 &query,
             ));
             let _ = tx.send(LoadResult {
+                epoch,
                 key,
                 items,
                 is_live_refresh: false,
@@ -479,6 +499,7 @@ impl App {
     fn maybe_live_refresh(&mut self) {
         if self.active_tab != TabId::Agents
             || self.loading_key.is_some()
+            || self.live_refresh_in_flight.load(Ordering::Acquire)
             || self.actions_open
             || self.rename_state.is_some()
             || self.close_confirm.is_some()
@@ -487,7 +508,10 @@ impl App {
         {
             return;
         }
+        self.live_refresh_in_flight.store(true, Ordering::Release);
         self.last_refresh = Instant::now();
+        let epoch = self.load_epoch;
+        let in_flight = Arc::clone(&self.live_refresh_in_flight);
         let key = self.current_cache_key();
         let ctx = self.ctx.clone();
         let tab = self.active_tab;
@@ -498,6 +522,7 @@ impl App {
         let query = self.query.clone();
         let tx = self.load_tx.clone();
         std::thread::spawn(move || {
+            let _guard = LiveRefreshGuard(in_flight);
             let items = Arc::new(providers::load_tab(
                 &ctx,
                 tab,
@@ -508,6 +533,7 @@ impl App {
                 &query,
             ));
             let _ = tx.send(LoadResult {
+                epoch,
                 key,
                 items,
                 is_live_refresh: true,
@@ -555,6 +581,7 @@ impl App {
         }
         let key = CacheKey::Files(FileSubMode::Home);
         self.loading_key = Some(key);
+        let epoch = self.load_epoch;
         let ctx = self.ctx.clone();
         let query = self.query.clone();
         let tx = self.load_tx.clone();
@@ -569,6 +596,7 @@ impl App {
                 &active_child,
             ));
             let _ = tx.send(LoadResult {
+                epoch,
                 key,
                 items,
                 is_live_refresh: false,
@@ -590,6 +618,7 @@ impl App {
             return;
         }
         self.loading_key = Some(CacheKey::Search);
+        let epoch = self.load_epoch;
         let ctx = self.ctx.clone();
         let query = self.query.clone();
         let tx = self.load_tx.clone();
@@ -604,6 +633,7 @@ impl App {
                 &query,
             ));
             let _ = tx.send(LoadResult {
+                epoch,
                 key: CacheKey::Search,
                 items,
                 is_live_refresh: false,
@@ -787,6 +817,10 @@ impl App {
 
     pub(super) fn pivot_cwd(&mut self, dir: &std::path::Path) {
         self.cancel_home_search();
+        self.load_epoch = self.load_epoch.wrapping_add(1);
+        self.search_gen = self.search_gen.wrapping_add(1);
+        self.preview_gen = self.preview_gen.wrapping_add(1);
+        self.loading_key = None;
         self.ctx.cwd = dir.to_path_buf();
         self.ctx.git_root = crate::model::find_git_root(dir);
         self.cache.clear();

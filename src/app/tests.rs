@@ -42,6 +42,7 @@ fn initial_load_selects_first_item_and_query_change_resets_selection() {
     ]);
     app.load_tx
         .send(LoadResult {
+            epoch: 0,
             key: CacheKey::Agents,
             items: Arc::clone(&items),
             is_live_refresh: false,
@@ -62,6 +63,7 @@ fn initial_load_selects_first_item_and_query_change_resets_selection() {
     app.selected = 2;
     app.load_tx
         .send(LoadResult {
+            epoch: 0,
             key: CacheKey::Agents,
             items,
             is_live_refresh: true,
@@ -125,6 +127,8 @@ fn test_app(initial_tab: TabId) -> App {
         marked_ids: HashSet::new(),
         cache: HashMap::new(),
         loading_key: None,
+        load_epoch: 0,
+        live_refresh_in_flight: Arc::new(AtomicBool::new(false)),
         pending_search_at: None,
         search_gen: 0,
         home_search_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -196,6 +200,7 @@ fn stale_search_results_are_dropped_by_generation() {
     let mut app = test_app(TabId::Search);
     app.search_gen = 5;
     let stale = LoadResult {
+        epoch: 0,
         key: CacheKey::Search,
         items: Arc::new(vec![dummy_agent("stale", false, StatusTone::Idle)]),
         is_live_refresh: false,
@@ -206,6 +211,7 @@ fn stale_search_results_are_dropped_by_generation() {
     assert!(app.items.is_empty());
 
     let fresh = LoadResult {
+        epoch: 0,
         key: CacheKey::Search,
         items: Arc::new(vec![dummy_agent("fresh", false, StatusTone::Idle)]),
         is_live_refresh: false,
@@ -526,6 +532,7 @@ fn home_query_results_drop_stale_generations_and_do_not_overwrite_browse_cache()
 
     app.load_tx
         .send(LoadResult {
+            epoch: 0,
             key: CacheKey::Files(FileSubMode::Home),
             items: Arc::new(vec![dummy_agent("stale", false, StatusTone::Normal)]),
             is_live_refresh: false,
@@ -534,6 +541,7 @@ fn home_query_results_drop_stale_generations_and_do_not_overwrite_browse_cache()
         .unwrap();
     app.load_tx
         .send(LoadResult {
+            epoch: 0,
             key: CacheKey::Files(FileSubMode::Home),
             items: Arc::new(vec![dummy_agent("fresh", false, StatusTone::Normal)]),
             is_live_refresh: false,
@@ -557,4 +565,56 @@ fn typing_in_home_mode_schedules_debounced_search() {
     app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
     assert_eq!(app.query, "t");
     assert!(app.pending_search_at.is_some());
+}
+
+#[test]
+fn stale_epoch_results_are_dropped_after_pivot_cwd() {
+    let mut app = test_app(TabId::Files);
+    let old_epoch = app.load_epoch;
+    let target = std::env::temp_dir();
+    app.pivot_cwd(&target);
+    assert_ne!(app.load_epoch, old_epoch);
+
+    let key = app.current_cache_key();
+    app.load_tx
+        .send(LoadResult {
+            epoch: old_epoch,
+            key,
+            items: Arc::new(vec![dummy_agent("stale_cwd", false, StatusTone::Idle)]),
+            is_live_refresh: false,
+            search_gen: None,
+        })
+        .unwrap();
+    app.drain_background();
+    assert!(app.items.is_empty());
+    assert!(!app.cache.contains_key(&key));
+
+    app.load_tx
+        .send(LoadResult {
+            epoch: app.load_epoch,
+            key,
+            items: Arc::new(vec![dummy_agent("fresh_cwd", false, StatusTone::Idle)]),
+            is_live_refresh: false,
+            search_gen: None,
+        })
+        .unwrap();
+    app.drain_background();
+    assert_eq!(app.items.len(), 1);
+    assert_eq!(app.items[0].id, "fresh_cwd");
+}
+
+#[test]
+fn maybe_live_refresh_skips_spawn_while_in_flight() {
+    let mut app = test_app(TabId::Agents);
+    app.last_refresh = Instant::now()
+        .checked_sub(Duration::from_secs(5))
+        .expect("subtract 5s from Instant");
+    app.live_refresh_in_flight.store(true, Ordering::Release);
+
+    app.maybe_live_refresh();
+
+    assert!(
+        app.last_refresh.elapsed() >= Duration::from_secs(4),
+        "maybe_live_refresh should return early without resetting last_refresh while in flight"
+    );
 }
