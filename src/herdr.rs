@@ -7,13 +7,43 @@
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(1200);
+const MAX_SOCKET_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+
+enum SocketCallError {
+    /// Failed before any request bytes were sent; safe to fall back to CLI.
+    Connect,
+    /// Request may have reached the server; do not replay non-idempotent mutations.
+    PostConnect(anyhow::Error),
+}
+
+fn read_bounded_line<R: Read>(reader: R, max_bytes: u64, method: &str) -> Result<String> {
+    let mut reader = BufReader::new(reader.take(max_bytes + 1));
+    let mut line = String::new();
+    let n = reader
+        .read_line(&mut line)
+        .with_context(|| format!("read herdr socket response for {method}"))?;
+    if n as u64 > max_bytes || line.len() as u64 > max_bytes {
+        return Err(anyhow!(
+            "herdr socket response exceeded {max_bytes} bytes for {method}"
+        ));
+    }
+    if n == 0 || line.trim().is_empty() {
+        return Err(anyhow!("empty response from herdr socket for {method}"));
+    }
+    if !line.ends_with('\n') {
+        return Err(anyhow!(
+            "unterminated response from herdr socket for {method}"
+        ));
+    }
+    Ok(line)
+}
 
 /// Live Herdr session snapshot (`session.snapshot`).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -251,14 +281,25 @@ impl HerdrClient {
         }
     }
 
-    fn socket_call(&self, method: &str, params: Value) -> Result<Value> {
+    #[allow(dead_code)]
+    #[must_use]
+    pub fn with_socket_path(socket_path: PathBuf, bin_path: impl Into<String>) -> Self {
+        Self {
+            socket_path: Some(socket_path),
+            bin_path: bin_path.into(),
+            caller_pane_id: None,
+            caller_workspace_id: None,
+        }
+    }
+
+    fn socket_call(&self, method: &str, params: Value) -> std::result::Result<Value, SocketCallError> {
         let sock = self
             .socket_path
             .as_ref()
-            .ok_or_else(|| anyhow!("HERDR_SOCKET_PATH not available"))?;
+            .ok_or(SocketCallError::Connect)?;
 
         let mut stream = UnixStream::connect(sock)
-            .with_context(|| format!("connect herdr socket {}", sock.display()))?;
+            .map_err(|_| SocketCallError::Connect)?;
         let _ = stream.set_read_timeout(Some(SOCKET_TIMEOUT));
         let _ = stream.set_write_timeout(Some(SOCKET_TIMEOUT));
 
@@ -266,29 +307,39 @@ impl HerdrClient {
             id: "omni",
             method,
             params,
-        })?;
-        stream.write_all(req.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
+        })
+        .map_err(|e| SocketCallError::PostConnect(e.into()))?;
+        stream
+            .write_all(req.as_bytes())
+            .and_then(|()| stream.write_all(b"\n"))
+            .and_then(|()| stream.flush())
+            .with_context(|| format!("write herdr socket request for {method}"))
+            .map_err(SocketCallError::PostConnect)?;
 
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
-        if line.trim().is_empty() {
-            return Err(anyhow!("empty response from herdr socket for {method}"));
-        }
+        let line = read_bounded_line(stream, MAX_SOCKET_RESPONSE_BYTES, method)
+            .map_err(SocketCallError::PostConnect)?;
 
-        let resp: Value = serde_json::from_str(&line)?;
+        let resp: Value = serde_json::from_str(&line)
+            .with_context(|| format!("parse herdr socket response for {method}"))
+            .map_err(SocketCallError::PostConnect)?;
         if let Some(err) = resp.get("error").filter(|v| !v.is_null()) {
             let msg = err
                 .get("message")
                 .and_then(Value::as_str)
                 .or_else(|| err.as_str())
                 .unwrap_or("herdr socket error");
-            return Err(anyhow!("{msg}"));
+            return Err(SocketCallError::PostConnect(anyhow!("{msg}")));
         }
 
         Ok(resp.get("result").cloned().unwrap_or(resp))
+    }
+
+    fn socket_mutate(&self, method: &str, params: Value, cli_fallback: &[&str]) -> Result<()> {
+        match self.socket_call(method, params) {
+            Ok(_) => Ok(()),
+            Err(SocketCallError::Connect) => self.cli_run(cli_fallback),
+            Err(SocketCallError::PostConnect(err)) => Err(err),
+        }
     }
 
     pub fn cli_json(&self, args: &[&str]) -> Result<Value> {
@@ -410,16 +461,11 @@ impl HerdrClient {
     }
 
     pub fn pane_send_text(&self, pane_id: &str, text: &str) -> Result<()> {
-        if self
-            .socket_call(
-                "pane.send_text",
-                json!({ "pane_id": pane_id, "text": text }),
-            )
-            .is_ok()
-        {
-            return Ok(());
-        }
-        self.cli_run(&["pane", "send-text", pane_id, text])
+        self.socket_mutate(
+            "pane.send_text",
+            json!({ "pane_id": pane_id, "text": text }),
+            &["pane", "send-text", pane_id, text],
+        )
     }
 
     pub fn pane_run(&self, pane_id: &str, command: &str) -> Result<()> {
@@ -461,23 +507,19 @@ impl HerdrClient {
     }
 
     pub fn pane_close(&self, pane_id: &str) -> Result<()> {
-        if self
-            .socket_call("pane.close", json!({ "pane_id": pane_id }))
-            .is_ok()
-        {
-            return Ok(());
-        }
-        self.cli_run(&["pane", "close", pane_id])
+        self.socket_mutate(
+            "pane.close",
+            json!({ "pane_id": pane_id }),
+            &["pane", "close", pane_id],
+        )
     }
 
     pub fn tab_close(&self, tab_id: &str) -> Result<()> {
-        if self
-            .socket_call("tab.close", json!({ "tab_id": tab_id }))
-            .is_ok()
-        {
-            return Ok(());
-        }
-        self.cli_run(&["tab", "close", tab_id])
+        self.socket_mutate(
+            "tab.close",
+            json!({ "tab_id": tab_id }),
+            &["tab", "close", tab_id],
+        )
     }
 
     pub fn workspace_rename(&self, workspace_id: &str, label: &str) -> Result<()> {
@@ -763,5 +805,108 @@ mod tests {
 
         let s = json!({ "tab": { "root_pane": "w1:p8" } });
         assert_eq!(extract_root_pane_id(&s).as_deref(), Some("w1:p8"));
+    }
+
+    #[test]
+    fn read_bounded_line_rejects_oversized_and_unterminated_responses() {
+        let ok = read_bounded_line(b"{\"result\":true}\n".as_slice(), 32, "test").unwrap();
+        assert_eq!(ok, "{\"result\":true}\n");
+
+        let oversized = read_bounded_line(vec![b'a'; 40].as_slice(), 32, "test");
+        assert!(oversized.is_err());
+        assert!(
+            oversized
+                .unwrap_err()
+                .to_string()
+                .contains("exceeded 32 bytes")
+        );
+
+        let unterminated = read_bounded_line(b"{\"result\":true}".as_slice(), 32, "test");
+        assert!(unterminated.is_err());
+        assert!(
+            unterminated
+                .unwrap_err()
+                .to_string()
+                .contains("unterminated response")
+        );
+    }
+
+    #[test]
+    fn mutation_does_not_replay_via_cli_after_post_write_error() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "herdr-client-no-replay-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let sock_path = tmp.join("herdr.sock");
+        let marker = tmp.join("cli-called");
+        let fake_cli = tmp.join("fake-herdr.sh");
+        fs::write(
+            &fake_cli,
+            format!("#!/bin/sh\necho called > {}\nexit 0\n", marker.display()),
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&fake_cli).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_cli, perms).unwrap();
+
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let server = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req = String::new();
+                let _ = reader.read_line(&mut req);
+                // Drop stream without replying -> post-write EOF/empty response.
+            }
+        });
+
+        let client = HerdrClient::with_socket_path(sock_path, fake_cli.to_string_lossy());
+        let err = client
+            .pane_send_text("w1:p1", "hello")
+            .expect_err("post-write EOF must return error");
+        assert!(err.to_string().contains("empty response"));
+        assert!(
+            !marker.exists(),
+            "non-idempotent mutation must not fall back to CLI after post-write error"
+        );
+
+        let _ = server.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_only_call_falls_back_to_cli_on_socket_error() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "herdr-client-readonly-fallback-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let missing_sock = tmp.join("missing.sock");
+        let fake_cli = tmp.join("fake-herdr.sh");
+        fs::write(
+            &fake_cli,
+            "#!/bin/sh\necho '{\"result\":{\"text\":\"from-cli\"}}'\n",
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&fake_cli).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_cli, perms).unwrap();
+
+        let client = HerdrClient::with_socket_path(missing_sock, fake_cli.to_string_lossy());
+        let val = client
+            .call("pane.read", json!({"pane_id":"w1:p1"}), &["pane", "read"])
+            .expect("read-only call should fall back to CLI");
+        assert_eq!(val.get("text").and_then(Value::as_str), Some("from-cli"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
