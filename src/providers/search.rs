@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const MAX_MATCHES: usize = 300;
+const MAX_NATIVE_GREP_FILE_BYTES: u64 = 256 * 1024;
 
 /// Parse optional `-- <glob>` or `-g <glob>` file filter from a search query.
 #[must_use]
@@ -121,8 +122,14 @@ pub fn native_grep(base_dir: &Path, query: &str, glob_opt: Option<&str>) -> Vec<
                 continue;
             }
             let path = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
                 stack.push(path);
+                continue;
+            }
+            if !ft.is_file() {
                 continue;
             }
             if let Some(g) = glob_opt {
@@ -131,17 +138,27 @@ pub fn native_grep(base_dir: &Path, query: &str, glob_opt: Option<&str>) -> Vec<
                     continue;
                 }
             }
-            let Ok(meta) = entry.metadata() else {
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
-            if meta.len() > 256 * 1024 {
+            if !meta.is_file() || meta.len() > MAX_NATIVE_GREP_FILE_BYTES {
                 continue;
             }
             let Ok(mut file) = std::fs::File::open(&path) else {
                 continue;
             };
+            if !file.metadata().is_ok_and(|m| m.is_file()) {
+                continue;
+            }
             buf.clear();
-            if file.read_to_end(&mut buf).is_err() || buf[..buf.len().min(512)].contains(&0) {
+            if file
+                .by_ref()
+                .take(MAX_NATIVE_GREP_FILE_BYTES + 1)
+                .read_to_end(&mut buf)
+                .is_err()
+                || buf.len() as u64 > MAX_NATIVE_GREP_FILE_BYTES
+                || buf[..buf.len().min(512)].contains(&0)
+            {
                 continue;
             }
             let text = String::from_utf8_lossy(&buf);
@@ -537,5 +554,38 @@ mod tests {
         assert_eq!(out[0].title, "src/main.rs:42");
         assert_eq!(out[0].kind, ItemKind::SearchMatch);
         assert_eq!(out[1].title, "https://herdr.dev/docs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_grep_skips_symlinks_and_fifos() {
+        let root =
+            std::env::temp_dir().join(format!("herdr-native-grep-safety-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!(
+            "herdr-native-grep-outside-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let regular = root.join("regular.txt");
+        std::fs::write(&regular, "find_me regular\n").unwrap();
+
+        let outside_file = outside.join("target.txt");
+        std::fs::write(&outside_file, "find_me symlink\n").unwrap();
+        std::os::unix::fs::symlink(&outside_file, root.join("link.txt")).unwrap();
+
+        let fifo = root.join("pipe.txt");
+        let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+
+        let items = native_grep(&root, "find_me", None);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "regular.txt:1");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

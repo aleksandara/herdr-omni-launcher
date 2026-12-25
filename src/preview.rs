@@ -6,10 +6,119 @@ use ratatui::text::Line;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const MAX_PREVIEW_LINES: usize = 120;
 const MAX_PREVIEW_BYTES: usize = 32 * 1024;
+const MAX_PREVIEW_LINE_BYTES: usize = 4 * 1024;
+const MAX_SKIP_BYTES: usize = 2 * 1024 * 1024;
+const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_CONCURRENT_PREVIEWS: usize = 4;
+
+static PREVIEW_GATE: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
+
+struct PreviewPermit;
+
+impl PreviewPermit {
+    fn acquire() -> Self {
+        let (lock, cvar) = PREVIEW_GATE.get_or_init(|| (Mutex::new(0), Condvar::new()));
+        let mut active = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *active >= MAX_CONCURRENT_PREVIEWS {
+            active = cvar
+                .wait(active)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *active += 1;
+        Self
+    }
+}
+
+impl Drop for PreviewPermit {
+    fn drop(&mut self) {
+        if let Some((lock, cvar)) = PREVIEW_GATE.get() {
+            let mut active = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *active = active.saturating_sub(1);
+            cvar.notify_one();
+        }
+    }
+}
+
+struct CommandOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn read_pipe_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = reader.by_ref().take(max_bytes as u64).read_to_end(&mut out);
+    out
+}
+
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    let mut sleep_ms = 5_u64;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                let remaining = deadline.saturating_duration_since(now);
+                std::thread::sleep(remaining.min(Duration::from_millis(sleep_ms)));
+                sleep_ms = (sleep_ms * 2).min(25);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+fn run_command_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+    max_bytes: usize,
+) -> Option<CommandOutput> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|s| std::thread::spawn(move || read_pipe_bounded(s, max_bytes)));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|s| std::thread::spawn(move || read_pipe_bounded(s, max_bytes)));
+    let status = wait_with_timeout(&mut child, timeout)?;
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Some(CommandOutput {
+        status,
+        stdout,
+        stderr,
+    })
+}
 
 /// Rendered preview data for the currently selected item.
 #[derive(Clone, Debug, Default)]
@@ -23,6 +132,7 @@ pub struct PreviewContent {
 /// Generate styled preview content for `item`.
 #[must_use]
 pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
+    let _permit = PreviewPermit::acquire();
     match &item.payload {
         ItemPayload::File { path, display_path } => PreviewContent {
             title: display_path.clone(),
@@ -103,10 +213,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::from(format!("URL:      http://localhost:{port}")),
                 Line::default(),
             ];
-            if let Ok(out) = Command::new("ps")
-                .args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,command"])
-                .output()
-                && out.status.success()
+            if let Some(out) = run_command_with_timeout(
+                Command::new("ps").args(["-p", pid, "-o", "pid,ppid,user,%cpu,%mem,etime,command"]),
+                SUBPROCESS_TIMEOUT,
+                MAX_PREVIEW_BYTES,
+            ) && out.status.success()
             {
                 for l in String::from_utf8_lossy(&out.stdout).lines() {
                     lines.push(Line::from(l.to_string()));
@@ -136,24 +247,26 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 Line::from(format!("Command:  {command}")),
                 Line::default(),
             ];
-            if let Ok(out) = Command::new("ps")
-                .args([
+            if let Some(out) = run_command_with_timeout(
+                Command::new("ps").args([
                     "-p",
                     pid,
                     "-o",
                     "pid,ppid,user,%cpu,%mem,etime,stat,command",
-                ])
-                .output()
-                && out.status.success()
+                ]),
+                SUBPROCESS_TIMEOUT,
+                MAX_PREVIEW_BYTES,
+            ) && out.status.success()
             {
                 for l in String::from_utf8_lossy(&out.stdout).lines() {
                     lines.push(Line::from(l.to_string()));
                 }
             }
-            if let Ok(out) = Command::new("lsof")
-                .args(["-Pan", "-p", pid, "-iTCP", "-sTCP:LISTEN"])
-                .output()
-                && !out.stdout.is_empty()
+            if let Some(out) = run_command_with_timeout(
+                Command::new("lsof").args(["-Pan", "-p", pid, "-iTCP", "-sTCP:LISTEN"]),
+                SUBPROCESS_TIMEOUT,
+                MAX_PREVIEW_BYTES,
+            ) && !out.stdout.is_empty()
             {
                 let text = String::from_utf8_lossy(&out.stdout);
                 let port_lines: Vec<&str> = text.lines().collect();
@@ -189,10 +302,11 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 lines.push(Line::from(format!("Ports:     {ports}")));
             }
             lines.push(Line::default());
-            if let Ok(out) = Command::new("docker")
-                .args(["logs", "--tail", "80", id])
-                .output()
-            {
+            if let Some(out) = run_command_with_timeout(
+                Command::new("docker").args(["logs", "--tail", "80", id]),
+                SUBPROCESS_TIMEOUT,
+                MAX_PREVIEW_BYTES,
+            ) {
                 let combined = if out.stdout.is_empty() {
                     String::from_utf8_lossy(&out.stderr)
                 } else {
@@ -468,13 +582,12 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 ];
                 stat_args.extend(expr_args.iter().copied());
 
-                let out = Command::new("git")
-                    .args(&stat_args)
-                    .current_dir(git_root)
-                    .output();
+                let mut git_cmd = Command::new("git");
+                git_cmd.args(&stat_args).current_dir(git_root);
+                let out = run_command_with_timeout(&mut git_cmd, SUBPROCESS_TIMEOUT, MAX_PREVIEW_BYTES);
 
                 match out {
-                    Ok(o) if !o.status.success() => {
+                    Some(o) if !o.status.success() => {
                         let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
                         if err.is_empty() {
                             vec![Line::from(format!("git diff failed for: {expr}"))]
@@ -482,7 +595,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                             err.lines().map(|l| Line::from(l.to_string())).collect()
                         }
                     }
-                    Ok(o) => {
+                    Some(o) => {
                         let mut out_lines: Vec<Line<'static>> =
                             ansi::parse_ansi_lines(&String::from_utf8_lossy(&o.stdout))
                                 .into_iter()
@@ -507,7 +620,7 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                             out_lines
                         }
                     }
-                    Err(e) => vec![Line::from(format!("Failed to run git: {e}"))],
+                    None => vec![Line::from(format!("Failed or timed out running git: {expr}"))],
                 }
             };
 
@@ -545,11 +658,13 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
                 lines.push(Line::default());
             }
             let num_s = number.to_string();
-            if let Ok(out) = Command::new("gh")
-                .args(["pr", "diff", "--name-only", &num_s])
-                .current_dir(git_root)
-                .output()
-                && out.status.success()
+            if let Some(out) = run_command_with_timeout(
+                Command::new("gh")
+                    .args(["pr", "diff", "--name-only", &num_s])
+                    .current_dir(git_root),
+                SUBPROCESS_TIMEOUT,
+                MAX_PREVIEW_BYTES,
+            ) && out.status.success()
             {
                 let files: Vec<&str> = std::str::from_utf8(&out.stdout)
                     .unwrap_or("")
@@ -610,11 +725,13 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
             {
                 let cmd =
                     crate::providers::sources::expand_source_template(prev_tpl, raw_line, fields);
-                if let Ok(out) = Command::new("sh")
-                    .args(["-c", &cmd])
-                    .current_dir(&ctx.cwd)
-                    .output()
-                {
+                if let Some(out) = run_command_with_timeout(
+                    Command::new("sh")
+                        .args(["-c", &cmd])
+                        .current_dir(&ctx.cwd),
+                    SUBPROCESS_TIMEOUT,
+                    MAX_PREVIEW_BYTES,
+                ) {
                     let text = String::from_utf8_lossy(&out.stdout);
                     lines.extend(
                         ansi::parse_ansi_lines(&text)
@@ -643,13 +760,27 @@ pub fn load_preview(ctx: &AppContext, item: &LauncherItem) -> PreviewContent {
 }
 
 fn preview_file(path: &Path, highlight_line: Option<usize>, use_bat: bool) -> Vec<Line<'static>> {
-    const MAX_SKIP_BYTES: usize = 2 * 1024 * 1024;
-    if path.is_dir() {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return vec![Line::from(format!("Cannot open {}", path.display()))];
+    };
+    if meta.is_dir() {
         return preview_dir(path);
+    }
+    if !meta.is_file() {
+        return vec![Line::from(format!(
+            "Not a regular file ({})",
+            path.display()
+        ))];
     }
     let Ok(mut file) = File::open(path) else {
         return vec![Line::from(format!("Cannot open {}", path.display()))];
     };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return vec![Line::from(format!(
+            "Not a regular file ({})",
+            path.display()
+        ))];
+    }
     let mut probe = vec![0_u8; 512];
     let Ok(n) = file.read(&mut probe) else {
         return vec![Line::from("Cannot read file")];
@@ -675,15 +806,18 @@ fn preview_file(path: &Path, highlight_line: Option<usize>, use_bat: bool) -> Ve
     ];
 
     if use_bat
-        && let Ok(out) = Command::new("bat")
-            .args(&bat_args)
-            .arg("--")
-            .arg(path)
-            .env(
-                "BAT_THEME",
-                std::env::var("BAT_THEME").unwrap_or_else(|_| "base16-256".to_string()),
-            )
-            .output()
+        && let Some(out) = run_command_with_timeout(
+            Command::new("bat")
+                .args(&bat_args)
+                .arg("--")
+                .arg(path)
+                .env(
+                    "BAT_THEME",
+                    std::env::var("BAT_THEME").unwrap_or_else(|_| "base16-256".to_string()),
+                ),
+            SUBPROCESS_TIMEOUT,
+            MAX_PREVIEW_BYTES,
+        )
         && out.status.success()
     {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -705,13 +839,24 @@ fn preview_file(path: &Path, highlight_line: Option<usize>, use_bat: bool) -> Ve
 
     while line_no < end_line && lines.len() < MAX_PREVIEW_LINES {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
+        let limit = if line_no + 1 < start_line {
+            MAX_SKIP_BYTES.saturating_sub(skipped_bytes)
+        } else {
+            MAX_PREVIEW_BYTES
+                .saturating_sub(collected_bytes)
+                .min(MAX_PREVIEW_LINE_BYTES)
+        };
+        if limit == 0 {
+            break;
+        }
+        match reader.by_ref().take(limit as u64).read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => break,
             Ok(read) => {
+                let truncated = read == limit && !buf.ends_with(b"\n");
                 line_no += 1;
                 if line_no < start_line {
                     skipped_bytes += read;
-                    if skipped_bytes > MAX_SKIP_BYTES {
+                    if skipped_bytes >= MAX_SKIP_BYTES || truncated {
                         break;
                     }
                     continue;
@@ -719,8 +864,9 @@ fn preview_file(path: &Path, highlight_line: Option<usize>, use_bat: bool) -> Ve
                 collected_bytes += read;
                 let text = String::from_utf8_lossy(&buf);
                 let clean = text.trim_end_matches(['\r', '\n']);
-                lines.push(Line::from(format!("{line_no:>4} │ {clean}")));
-                if collected_bytes >= MAX_PREVIEW_BYTES {
+                let suffix = if truncated { "…" } else { "" };
+                lines.push(Line::from(format!("{line_no:>4} │ {clean}{suffix}")));
+                if collected_bytes >= MAX_PREVIEW_BYTES || truncated {
                     break;
                 }
             }
@@ -770,39 +916,17 @@ fn preview_dir(path: &Path) -> Vec<Line<'static>> {
 }
 
 fn run_git_preview(git_root: &Path, args: &[&str]) -> Vec<Line<'static>> {
-    let Ok(mut child) = Command::new("git")
-        .args(args)
-        .current_dir(git_root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+    let Some(out) = run_command_with_timeout(
+        Command::new("git").args(args).current_dir(git_root),
+        SUBPROCESS_TIMEOUT,
+        MAX_PREVIEW_BYTES,
+    ) else {
         return Vec::new();
     };
-    let mut raw = Vec::new();
-    let mut line_count = 0usize;
-    if let Some(stdout) = child.stdout.take() {
-        let mut reader = BufReader::new(stdout);
-        let mut buf = Vec::new();
-        while line_count < MAX_PREVIEW_LINES && raw.len() < MAX_PREVIEW_BYTES {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    raw.extend_from_slice(&buf);
-                    line_count += 1;
-                }
-            }
-        }
-    }
-    if line_count >= MAX_PREVIEW_LINES || raw.len() >= MAX_PREVIEW_BYTES {
-        let _ = child.kill();
-    }
-    let status = child.wait().ok();
-    if raw.is_empty() && !status.is_some_and(|s| s.success()) {
+    if out.stdout.is_empty() && !out.status.success() {
         return Vec::new();
     }
-    let text = String::from_utf8_lossy(&raw);
+    let text = String::from_utf8_lossy(&out.stdout);
     ansi::parse_ansi_lines(&text)
         .into_iter()
         .take(MAX_PREVIEW_LINES)
@@ -840,5 +964,52 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preview_file_rejects_fifo_without_blocking() {
+        let dir =
+            std::env::temp_dir().join(format!("herdr-preview-fifo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("test.pipe");
+        let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+
+        let lines = preview_file(&fifo, None, true);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].to_string().contains("Not a regular file"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_file_bounds_huge_single_line() {
+        let dir =
+            std::env::temp_dir().join(format!("herdr-preview-huge-line-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("huge.txt");
+        let content = "x".repeat(MAX_PREVIEW_LINE_BYTES * 3);
+        std::fs::write(&file_path, content).unwrap();
+
+        let lines = preview_file(&file_path, None, false);
+        assert_eq!(lines.len(), 1);
+        let rendered = lines[0].to_string();
+        assert!(rendered.ends_with('…'));
+        assert!(rendered.len() <= MAX_PREVIEW_LINE_BYTES + 32);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_command_with_timeout_kills_slow_process() {
+        let start = Instant::now();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 5"]);
+        let out = run_command_with_timeout(&mut cmd, Duration::from_millis(120), 1024);
+        assert!(out.is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
